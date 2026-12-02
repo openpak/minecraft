@@ -169,6 +169,21 @@ func (c *Client) Settings(viewDistance int) error {
 	return c.Write(0x15, b)
 }
 
+func (c *Client) OnGround(ground bool) error { return c.Write(0x03, []byte{b2(ground)}) }
+
+func (c *Client) Move(x, y, z float64, ground bool) error {
+	b := binary.BigEndian.AppendUint64(nil, math.Float64bits(x))
+	b = binary.BigEndian.AppendUint64(b, math.Float64bits(y))
+	b = binary.BigEndian.AppendUint64(b, math.Float64bits(z))
+	return c.Write(0x04, append(b, b2(ground)))
+}
+
+func (c *Client) Look(yaw, pitch float32, ground bool) error {
+	b := binary.BigEndian.AppendUint32(nil, math.Float32bits(yaw))
+	b = binary.BigEndian.AppendUint32(b, math.Float32bits(pitch))
+	return c.Write(0x05, append(b, b2(ground)))
+}
+
 func (c *Client) Position(x, y, z float64, yaw, pitch float32, ground bool) error {
 	b := binary.BigEndian.AppendUint64(nil, math.Float64bits(x))
 	b = binary.BigEndian.AppendUint64(b, math.Float64bits(y))
@@ -177,6 +192,22 @@ func (c *Client) Position(x, y, z float64, yaw, pitch float32, ground bool) erro
 	b = binary.BigEndian.AppendUint32(b, math.Float32bits(pitch))
 	return c.Write(0x06, append(b, b2(ground)))
 }
+
+// Digging sends serverbound Player Digging (0x07): status (0 start, 1 cancel, 2 finish, 3 drop stack, 4 drop item, 5 finish use),
+// packed block position (PackPosition), and face (0 -Y, 1 +Y, 2 -Z, 3 +Z, 4 -X, 5 +X).
+func (c *Client) Digging(status byte, pos uint64, face byte) error {
+	b := []byte{status}
+	b = binary.BigEndian.AppendUint64(b, pos)
+	return c.Write(0x07, append(b, face))
+}
+
+func (c *Client) HeldItem(slot int16) error {
+	return c.Write(0x09, binary.BigEndian.AppendUint16(nil, uint16(slot)))
+}
+
+func (c *Client) Swing() error { return c.Write(0x0A, nil) }
+
+func (c *Client) CloseWindow(id byte) error { return c.Write(0x0D, []byte{id}) }
 
 func (c *Client) Say(text string) error { return c.Write(0x01, AppendString(nil, text)) }
 
@@ -291,6 +322,11 @@ func (r *Reader) Position() (x, y, z int) {
 	v := uint64(r.Long())
 	x, y, z = int(int64(v)>>38), int(int64(v<<26)>>52), int(int64(v<<38)>>38)
 	return
+}
+
+// PackPosition packs a block position (x 26 bits, y 12, z 26), the inverse of Reader.Position.
+func PackPosition(x, y, z int) uint64 {
+	return (uint64(x&0x3ffffff) << 38) | (uint64(y&0xfff) << 26) | uint64(z&0x3ffffff)
 }
 
 // Section is one 16x16x16 chunk section as Java sends it.

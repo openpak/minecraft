@@ -16,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/openpak/minecraft/internal/javamc"
+	"github.com/openpak/minecraft/internal/lce/walk"
 	"github.com/openpak/minecraft/internal/lcechunk"
 	"github.com/openpak/minecraft/internal/pia5"
 )
@@ -79,9 +80,12 @@ type Session struct {
 	lastPos    time.Time
 	cols       map[[2]int]*javamc.ChunkColumn
 	dirty      map[[2]int]bool
+	ch1        []byte // partial channel-1 packet across pieces
 	px, py, pz float64
+	yaw, pitch float32
 	ground     bool
 	havePos    bool
+	posDirty   bool
 	done       chan struct{}
 }
 
@@ -226,52 +230,211 @@ func (s *Session) send(ch byte, data []byte) {
 	}
 }
 
-// packets walks the joiner's channel 1 message. The capture shows exactly one packet per client message.
+// packets walks the joiner's channel 1 stream with internal/lce/walk. A single reliable message can carry several
+// concatenated packets (2026-11-10 real Wii U capture: 87+0D, 0E+0B, 0E+E9+E9).
 func (s *Session) packets(b []byte) {
 	if len(b) == 0 {
 		return
 	}
-	switch b[0] {
-	case 0xE8: // pre-login: short net version, string player name
+	s.mu.Lock()
+	// Legacy probe compatibility: old joinprobe sent a 5-byte stub 0x01 login without trailing fields.
+	if len(s.ch1) == 0 && len(b) == 5 && b[0] == 0x01 {
+		s.mu.Unlock()
+		go s.start()
+		return
+	}
+	buf := append(s.ch1, b...)
+	pkts, rest, err := walk.Walk(buf, walk.WiiU)
+	if err != nil {
+		s.ch1 = nil
+		s.mu.Unlock()
+		s.log.Info("client packet stream walk failed", "err", err, "len", len(rest))
+		for _, p := range pkts {
+			s.packet(p)
+		}
+		return
+	}
+	if len(rest) > 65536 {
+		s.ch1 = nil
+	} else {
+		s.ch1 = append([]byte(nil), rest...)
+	}
+	s.mu.Unlock()
+	for _, p := range pkts {
+		s.packet(p)
+	}
+}
+
+func (s *Session) packet(p walk.Packet) {
+	b := p.Raw
+	switch p.ID {
+	case 0xE8: // ServerboundPreLogin: short net version, string player name
 		s.log.Info("pre-login", "version", fmt.Sprintf("%#x", binary.BigEndian.Uint16(b[1:])))
 		s.send(chPackets, []byte{0, 0, 0, 0, 0}) // the host sends a keep alive first
 		tail := tmpl("prelogin.bin")[21:]
 		copy(tail[6:22], s.hostID[:16])
 		out := append([]byte{2, NetVersion >> 8, NetVersion & 0xff}, utf16be(s.cfg.HostName)...)
 		s.send(chPackets, append(out, tail...))
-	case 0x01: // login: start the Java side, answer once it has a position
+	case 0x01: // Login: start the Java side, answer once it has a position
 		go s.start()
-	case 0x0B: // position: three doubles and the ground flag
-		if len(b) >= 26 {
-			s.position(b[1:])
+	case 0x0A: // ServerboundMovePlayer: flags byte (bit 0 = onGround)
+		s.moveGround(b[1]&1 != 0)
+	case 0x0B: // ServerboundMovePlayerPacket::Pos: 3 doubles + flags byte
+		s.movePos(b[1:])
+	case 0x0C: // ServerboundMovePlayerPacket::Rot: yaw, pitch floats + flags byte
+		s.moveRot(b[1:])
+	case 0x0D: // ServerboundMovePlayerPacket::PosRot: 3 doubles, yaw, pitch floats + flags byte
+		s.movePosRot(b[1:])
+	case 0x0E: // ServerboundPlayerAction: int action, block pos (u64), ubyte face, int useTime
+		s.playerAction(b[1:])
+	case 0x87: // ServerboundAcceptTeleportation: varint teleport id (Java 1.8.9 has no counterpart)
+	case 0xE0: // ServerboundContainerClose: ubyte container id
+		if j := s.readyJava(); j != nil {
+			j.CloseWindow(b[1])
 		}
-	case 0x87: // wrapper: 87 01 then a packet; 0D = position and look
-		if len(b) >= 36 && b[1] == 1 && b[2] == 0x0D {
-			s.position(b[3:])
+	case 0xE2: // ServerboundKeepAlive: varint (Java keep-alives are answered directly in javaLoop)
+	case 0xE5: // ServerboundSetCarriedItem: short hotbar slot (0..8)
+		slot := int16(binary.BigEndian.Uint16(b[1:]))
+		if slot >= 0 && slot <= 8 {
+			if j := s.readyJava(); j != nil {
+				j.HeldItem(slot)
+			}
 		}
-	case 0xE2, 0xCD: // single byte payload / client command: not mapped
+	case 0xE9: // ServerboundSwing: ubyte hand (Java 1.8.9 Animation has no hand field)
+		if j := s.readyJava(); j != nil {
+			j.Swing()
+		}
+	case 0xCD: // ServerboundClientCommand: not mapped
 	default:
-		s.log.Info("unhandled client packet", "id", fmt.Sprintf("%#x", b[0]), "len", len(b))
+		s.log.Info("unhandled client packet", "id", fmt.Sprintf("%#x", p.ID), "name", walk.Name(p.ID), "len", len(b))
 	}
 }
 
-func (s *Session) position(b []byte) {
+func (s *Session) readyJava() *javamc.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ready {
+		return nil
+	}
+	return s.java
+}
+
+func (s *Session) moveGround(ground bool) {
+	s.mu.Lock()
+	s.ground = ground
+	j, ok := s.java, s.ready
+	s.mu.Unlock()
+	if j != nil && ok {
+		j.OnGround(ground)
+	}
+}
+
+func (s *Session) movePos(b []byte) {
 	x := math.Float64frombits(binary.BigEndian.Uint64(b))
 	y := math.Float64frombits(binary.BigEndian.Uint64(b[8:]))
 	z := math.Float64frombits(binary.BigEndian.Uint64(b[16:]))
+	g := b[24]&1 != 0
 	s.mu.Lock()
-	s.px, s.py, s.pz, s.havePos = x, y, z, true
-	s.ground = b[len(b)-1] != 0
+	s.px, s.py, s.pz, s.ground, s.havePos = x, y, z, g, true
+	j := s.java
+	ok := s.ready && time.Since(s.lastPos) > 45*time.Millisecond
+	flushFull := s.posDirty
+	yaw, pitch := s.yaw, s.pitch
+	if ok {
+		s.lastPos = time.Now()
+		s.posDirty = false
+	} else {
+		s.posDirty = true
+	}
+	s.mu.Unlock()
+	if j != nil && ok {
+		if flushFull {
+			j.Position(x, y, z, yaw, pitch, g)
+		} else {
+			j.Move(x, y, z, g)
+		}
+	}
+}
+
+func (s *Session) moveRot(b []byte) {
+	yaw := math.Float32frombits(binary.BigEndian.Uint32(b))
+	pitch := math.Float32frombits(binary.BigEndian.Uint32(b[4:]))
+	g := b[8]&1 != 0
+	s.mu.Lock()
+	s.yaw, s.pitch, s.ground = yaw, pitch, g
+	j := s.java
+	ok := s.ready && time.Since(s.lastPos) > 45*time.Millisecond
+	flushFull := s.posDirty && s.havePos
+	px, py, pz := s.px, s.py, s.pz
+	if ok {
+		s.lastPos = time.Now()
+		s.posDirty = false
+	} else {
+		s.posDirty = true
+	}
+	s.mu.Unlock()
+	if j != nil && ok {
+		if flushFull {
+			j.Position(px, py, pz, yaw, pitch, g)
+		} else {
+			j.Look(yaw, pitch, g)
+		}
+	}
+}
+
+func (s *Session) movePosRot(b []byte) {
+	x := math.Float64frombits(binary.BigEndian.Uint64(b))
+	y := math.Float64frombits(binary.BigEndian.Uint64(b[8:]))
+	z := math.Float64frombits(binary.BigEndian.Uint64(b[16:]))
+	yaw := math.Float32frombits(binary.BigEndian.Uint32(b[24:]))
+	pitch := math.Float32frombits(binary.BigEndian.Uint32(b[28:]))
+	g := b[32]&1 != 0
+	s.mu.Lock()
+	s.px, s.py, s.pz, s.yaw, s.pitch, s.ground, s.havePos = x, y, z, yaw, pitch, g, true
 	j := s.java
 	ok := s.ready && time.Since(s.lastPos) > 45*time.Millisecond
 	if ok {
 		s.lastPos = time.Now()
+		s.posDirty = false
+	} else {
+		s.posDirty = true
 	}
-	g := s.ground
 	s.mu.Unlock()
 	if j != nil && ok {
-		j.Position(x, y, z, 0, 0, g)
+		j.Position(x, y, z, yaw, pitch, g)
 	}
+}
+
+// playerAction translates LCE 0x0E (ServerboundPlayerActionPacket) to Java 1.8.9 0x07 (Player Digging).
+// Actions 0-5 match Java 1.8.9 (0 start dig, 1 abort dig, 2 finish dig, 3 drop stack, 4 drop item, 5 release use item);
+// action 6 is off-hand swap (no Java 1.8.9 equivalent) and is ignored.
+func (s *Session) playerAction(b []byte) {
+	action := int32(binary.BigEndian.Uint32(b))
+	pos := binary.BigEndian.Uint64(b[4:])
+	face := b[12]
+	if action == 6 {
+		return
+	}
+	if action < 0 || action > 5 {
+		s.log.Info("unhandled player action", "action", action)
+		return
+	}
+	s.mu.Lock()
+	j, ready := s.java, s.ready
+	flush := ready && s.posDirty && s.havePos
+	px, py, pz, yaw, pitch, g := s.px, s.py, s.pz, s.yaw, s.pitch, s.ground
+	if flush {
+		s.posDirty = false
+		s.lastPos = time.Now()
+	}
+	s.mu.Unlock()
+	if j == nil || !ready {
+		return
+	}
+	if flush {
+		j.Position(px, py, pz, yaw, pitch, g)
+	}
+	j.Digging(byte(action), pos, face)
 }
 
 // start connects to the Java server and, with its spawn position, sends the world sync.
@@ -312,12 +475,13 @@ func (s *Session) javaLoop(j *javamc.Client) {
 		case javamc.PosAndLook:
 			r := javamc.NewReader(data)
 			x, y, z := r.Double(), r.Double(), r.Double()
+			yaw, pitch := r.Float(), r.Float()
 			if !sentSync && r.Err() == nil {
 				sentSync = true
 				s.worldSync(x, y, z)
 				s.mu.Lock()
 				s.ready = true
-				s.px, s.py, s.pz = x, y, z
+				s.px, s.py, s.pz, s.yaw, s.pitch, s.havePos = x, y, z, yaw, pitch, true
 				s.mu.Unlock()
 			}
 		case javamc.TimeUpdate:

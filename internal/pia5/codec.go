@@ -14,12 +14,13 @@ const Magic = 0x32AB9864
 
 // Protocol type bytes (message header offset 19) seen in the capture.
 const (
-	ProtoStation  = 0x14 // connection request / response / ack
-	ProtoSession  = 0x18 // mesh: port 0 join, port 1 reliable mesh updates
-	ProtoClock    = 0x1c // session clock
-	ProtoProbe    = 0x34 // NAT probe, port 1 request, port 2 answer
-	ProtoRTT      = 0x58 // round trip, byte 3 0 = request, 1 = answer
-	ProtoReliable = 0x7c // the game channel, port 0
+	ProtoKeepAlive = 0x08 // empty transport keepalive (nn::pia::transport::KeepAliveSender)
+	ProtoStation   = 0x14 // connection request / response / ack
+	ProtoSession   = 0x18 // mesh: port 0 join, port 1 reliable mesh updates
+	ProtoClock     = 0x1c // session clock
+	ProtoProbe     = 0x34 // NAT probe, port 1 request, port 2 answer
+	ProtoRTT       = 0x58 // round trip, byte 3 0 = request, 1 = answer
+	ProtoReliable  = 0x7c // the game channel, port 0
 )
 
 // Header is the 12 bytes ahead of the nonce.

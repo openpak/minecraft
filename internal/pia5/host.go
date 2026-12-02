@@ -348,6 +348,8 @@ func (h *Host) HandleMessages(from netip.AddrPort, hd Header, msgs []Message) {
 func (p *Peer) message(m Message) {
 	h := p.h
 	switch m.Proto {
+	case ProtoKeepAlive:
+		// One-way empty transport keepalive (KeepAliveSender::Update, rpx 0x03560df8); no reply expected.
 	case ProtoProbe:
 		if m.Port == 1 && len(m.Payload) >= 16 {
 			// the sender's token comes back

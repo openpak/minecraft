@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.2
+
+Real Wii U play packets and PIA transport keepalive from the first real-console session (`cap-20261110T2105Z`, leg 315, prds#162).
+
+- **PIA protocol `0x08` port `0` (`ProtoKeepAlive`)**: decoded from `cap-20261110T2105Z` (264 empty messages every 1–2 s) and confirmed in `Minecraft.Client.rpx` (`nn::pia::transport::StationPacketHandler::EndDispatch` `0x03560db8` / `KeepAliveSender::Update` `0x0356a864`) as a one-way transport keepalive with no reply expected. Handled silently in `pia5.Host` and `pia5.Joiner`.
+- **Wii U channel-1 packet walker in `lce.Session`**: a single reliable channel-1 message from a real console can carry multiple concatenated packets (`87+0D`, `0E+0B`, `0E+E9+E9` in `cap-20261110T2105Z`). `Session.packets` now walks the channel-1 stream with `internal/lce/walk` (preserving legacy 5-byte probe `0x01` compatibility).
+- **Client play packets translated to Java 1.8.9 (protocol 47)** (`internal/javamc`, `internal/lce`):
+  - `0x0A` (`MovePlayer`), `0x0B` (`MovePlayer::Pos`), `0x0C` (`MovePlayer::Rot`, 10 B), `0x0D` (`MovePlayer::PosRot`, 34 B) → Java `0x03` Player, `0x04` Player Position, `0x05` Player Look, `0x06` Player Position And Look (tracking yaw/pitch across packets and flushing throttled movement right before digging).
+  - `0x0E` (`ServerboundPlayerAction`, 18 B: i32 action, u64 packed BlockPos, u8 face, i32 useTime) → Java `0x07` Player Digging (actions 0 start dig, 1 abort dig, 2 finish dig, 3 drop stack, 4 drop item, 5 release use item; action 6 off-hand swap ignored). Block changes from Java (`0x23`/`0x22`) flow back to the Wii U as updated `0x33` chunks.
+  - `0x87` (`AcceptTeleportation`) and `0xE2` (`KeepAlive`) acknowledged cleanly.
+  - `0xE0` (`ContainerClose`, 2 B) → Java `0x0D` Close Window.
+  - `0xE5` (`SetCarriedItem`, 3 B) → Java `0x09` Held Item Change (slots 0–8).
+  - `0xE9` (`Swing`, 2 B) → Java `0x0A` Animation.
+- **`joinprobe` (`relay.Probe`)**: sends a full `0x01` login packet and, after world sync, exercises PIA `0x08` keepalive plus `87+0D`, `0C`, `E5`, `E0`, and non-destructive `0E` start+`E9` swing+`0E` abort against the server (`Exercised: true`).
+- **Tests**: `TestKeepAliveHandledSilently`, `TestPackPosition`, `TestServerboundPlayPackets`, and `TestRealCaptureClientPacketsAndDigging` (replays real `cap-20261110T2105Z` hex frames through `lce.Session` into a fake Java 1.8.9 server and verifies digging -> `BlockChange` -> updated `0x33` chunk round-trip).
+
 ## 0.4.1
 
 Why the Wii U got no world data in the first bridged session (2026-11-13 17:31, prds#177), and the fixes.

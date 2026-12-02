@@ -214,6 +214,8 @@ func (j *Joiner) message(from netip.AddrPort, m Message) {
 		j.Debug(m.Proto, m.Port, len(m.Payload))
 	}
 	switch m.Proto {
+	case ProtoKeepAlive:
+		// One-way empty transport keepalive; no reply expected.
 	case ProtoProbe:
 		if len(m.Payload) < 16 {
 			return
@@ -312,6 +314,15 @@ func (j *Joiner) reliable(s *stream, m Message) {
 	}
 	if r.Flags&1 != 0 {
 		j.emit(j.connMsg(m.Proto, m.Port, Reliable{Ack: s.recvNext}.Marshal()))
+	}
+}
+
+// SendKeepAlive sends one empty PIA transport keepalive (proto 0x08, port 0), as a connected Wii U console sends every 1-2 s.
+func (j *Joiner) SendKeepAlive() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.connected {
+		j.emit(j.connMsg(ProtoKeepAlive, 0, nil))
 	}
 }
 
