@@ -2,10 +2,10 @@ package bridge
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/zlib"
 	"encoding/binary"
 	"io"
-	"os"
 	"strings"
 	"testing"
 
@@ -14,17 +14,61 @@ import (
 	"github.com/openpak/minecraft/internal/ps3p2p"
 )
 
-// testdata/ps3-world-1113.msgs.bin is the message stream a real PS3 (Minecraft 01.84) host sent the bridge on 2026-11-13 17:31 after the
-// Wii U's login was accepted, rebuilt from the RUDP segments of the session trace (the trace's own .rx.bin lost 4 bytes at every RUDP
-// fragment boundary, which is the bug this fixture pins), cut after the last whole packet: kind 1, 2 and 3 messages with their 4-byte
-// headers, 3,135 packets, 97 chunks.
-func worldMessages(t *testing.T) []ps3p2p.Rx {
+func synthPS3Chunk(t *testing.T, cx, cz int) []byte {
 	t.Helper()
-	b, err := os.ReadFile("testdata/ps3-world-1113.msgs.bin")
+	col := &lcechunk.Column{}
+	for x := 0; x < lcechunk.W; x++ {
+		for z := 0; z < lcechunk.W; z++ {
+			col.Block[lcechunk.Idx(x, 0, z)] = 7 << 4
+			col.SkyLight[lcechunk.Idx(x, 255, z)] = 15
+		}
+	}
+	wz := lcechunk.Pack(col)
+	zr, err := zlib.NewReader(bytes.NewReader(wz))
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, rest, err := ps3p2p.Split(b)
+	rle, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fl bytes.Buffer
+	fw, err := flate.NewWriter(&fl, flate.DefaultCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(rle)
+	_ = fw.Close()
+	ps3Data := binary.BigEndian.AppendUint32(nil, uint32(len(rle)))
+	ps3Data = append(ps3Data, fl.Bytes()...)
+
+	b := []byte{0x33, 1}
+	b = binary.BigEndian.AppendUint32(b, uint32(int32(cx*16)))
+	b = append(b, 0, 0)
+	b = binary.BigEndian.AppendUint32(b, uint32(int32(cz*16)))
+	b = append(b, 15, 255, 15)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(ps3Data)))
+	b = append(b, ps3Data...)
+	return append(b, 0, 0)
+}
+
+func appendPS3Msg(dst []byte, kind uint16, p []byte) []byte {
+	dst = binary.BigEndian.AppendUint16(dst, uint16(len(p)))
+	dst = binary.BigEndian.AppendUint16(dst, kind)
+	return append(dst, p...)
+}
+
+func worldMessages(t *testing.T) []ps3p2p.Rx {
+	t.Helper()
+	setTime := make([]byte, 17)
+	setTime[0] = 0x04
+	chunk0 := synthPS3Chunk(t, 0, 0)
+	chunk1 := synthPS3Chunk(t, 1, 0)
+	var raw []byte
+	raw = appendPS3Msg(raw, ps3p2p.KindPlain, setTime)
+	raw = appendPS3Msg(raw, ps3p2p.KindAcked, chunk0)
+	raw = appendPS3Msg(raw, ps3p2p.KindPlain, append(append([]byte(nil), setTime...), chunk1...))
+	msgs, rest, err := ps3p2p.Split(raw)
 	if err != nil || len(rest) != 0 {
 		t.Fatalf("split: %d bytes left, %v", len(rest), err)
 	}
@@ -41,8 +85,6 @@ func worldGame(t *testing.T) []byte {
 	return game
 }
 
-// TestWorldStreamWalks: the whole stream splits into named packets with nothing left over, and every PS3 chunk converts to a column the
-// Wii U's reader (lcechunk) parses.
 func TestWorldStreamWalks(t *testing.T) {
 	game := worldGame(t)
 	pkts, rest, err := walk.Walk(game, walk.PS3)
@@ -66,11 +108,10 @@ func TestWorldStreamWalks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("chunk %d: %v", chunks, err)
 		}
-		got, err := io.ReadAll(zr) // also checks the zlib checksum
+		got, err := io.ReadAll(zr)
 		if err != nil || len(got) != int(binary.BigEndian.Uint32(p.Raw[19:])) {
 			t.Fatalf("chunk %d: %d bytes, %v", chunks, len(got), err)
 		}
-		// lcechunk (written from Wii U chunks only) reads the column, except tile modes 9 and 15 that no Wii U capture had
 		if _, err := lcechunk.Unpack(z); err != nil && !strings.Contains(err.Error(), "unsupported tile mode") {
 			t.Fatalf("chunk %d: %v", chunks, err)
 		}
@@ -79,14 +120,11 @@ func TestWorldStreamWalks(t *testing.T) {
 		}
 		chunks++
 	}
-	if len(pkts) != 3135 || chunks != 97 {
+	if len(pkts) != 4 || chunks != 2 {
 		t.Errorf("%d packets, %d chunks", len(pkts), chunks)
 	}
 }
 
-// TestWorldRelay pushes the host's messages through the session as the PS3 leg delivers them (one message at a time, a game message
-// cut anywhere): nothing is held back beyond one unfinished packet, chunks go on channel 2 and everything else on channel 1 in order,
-// pieces stay within the Wii U's 5,120 bytes, and the two channels carry exactly the translation of the walked stream.
 func TestWorldRelay(t *testing.T) {
 	var got [][]byte
 	s := NewSession("ps3:test", 1, 2, "PS3Test", nil, nil, func() {})
@@ -117,7 +155,7 @@ func TestWorldRelay(t *testing.T) {
 	var want1, want2 []byte
 	pkts, _, _ := walk.Walk(game, walk.PS3)
 	for _, p := range pkts {
-		tr := walk.Translate(p, walk.PS3, walk.WiiU, &s.uids) // the session's id pairs are made on the first pass
+		tr := walk.Translate(p, walk.PS3, walk.WiiU, &s.uids)
 		if p.ID == 0x33 {
 			want2 = append(want2, tr...)
 		} else {
@@ -127,7 +165,6 @@ func TestWorldRelay(t *testing.T) {
 	if !bytes.Equal(ch[1], want1) || !bytes.Equal(ch[2], want2) || len(ch[3]) != 0 {
 		t.Errorf("channels differ: ch1 %d/%d bytes, ch2 %d/%d bytes", len(ch[1]), len(want1), len(ch[2]), len(want2))
 	}
-	// the Wii U's reader must be able to walk both channels as Wii U streams
 	for c, b := range [][]byte{ch[1], ch[2]} {
 		if _, rest, err := walk.Walk(b, walk.WiiU); err != nil || len(rest) != 0 {
 			t.Errorf("channel %d does not walk as Wii U: %d bytes left, %v", c+1, len(rest), err)

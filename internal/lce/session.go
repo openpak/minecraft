@@ -5,11 +5,12 @@
 package lce
 
 import (
-	"embed"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,15 @@ import (
 	"github.com/openpak/minecraft/internal/pia5"
 )
 
-//go:embed tmpl/*.bin
-var tmplFS embed.FS
+func tmplDir() string {
+	if d := strings.TrimSpace(os.Getenv("MINECRAFT_LCE_TMPL_DIR")); d != "" {
+		return d
+	}
+	return "/data/lce/tmpl"
+}
 
 func tmpl(name string) []byte {
-	b, err := tmplFS.ReadFile("tmpl/" + name)
+	b, err := os.ReadFile(filepath.Join(tmplDir(), name))
 	if err != nil {
 		panic(err)
 	}

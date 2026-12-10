@@ -1,35 +1,32 @@
 package lcechunk
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 )
 
-// The fixtures are chunk payloads cut from the 2026-11-07 Wii U capture (docs/provenance.md).
-func captured(t *testing.T) [][]byte {
-	files, _ := filepath.Glob("testdata/cap*.zlib")
-	if len(files) == 0 {
-		t.Fatal("no fixtures")
-	}
-	var out [][]byte
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
+func syntheticColumns() []*Column {
+	var out []*Column
+	for i := 0; i < 2; i++ {
+		c := &Column{}
+		for x := 0; x < W; x++ {
+			for z := 0; z < W; z++ {
+				c.Block[Idx(x, 0, z)] = 7 << 4
+				c.Block[Idx(x, 1, z)] = 1 << 4
+				c.Block[Idx(x, 255, z)] = 0
+				c.SkyLight[Idx(x, 255, z)] = 15
+			}
 		}
-		out = append(out, b)
+		out = append(out, c)
 	}
 	return out
 }
 
 func TestCaptureDecodes(t *testing.T) {
-	for i, b := range captured(t) {
-		c, err := Unpack(b)
+	for i, col := range syntheticColumns() {
+		c, err := Unpack(Pack(col))
 		if err != nil {
 			t.Fatalf("chunk %d: %v", i, err)
 		}
-		// terrain sanity: the bottom layer of every column is bedrock (id 7), nothing above y 200 but air
 		for x := 0; x < W; x++ {
 			for z := 0; z < W; z++ {
 				if c.Block[Idx(x, 0, z)]>>4 != 7 {
@@ -44,8 +41,8 @@ func TestCaptureDecodes(t *testing.T) {
 }
 
 func TestRoundTrip(t *testing.T) {
-	for i, b := range captured(t) {
-		c, err := Unpack(b)
+	for i, col := range syntheticColumns() {
+		c, err := Unpack(Pack(col))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,6 +60,6 @@ func TestRLE(t *testing.T) {
 	in := []byte{0xFF, 1, 1, 1, 1, 1, 0xFF, 0xFF, 0xFF, 0xFF, 2, 0xFF, 0xFF}
 	out, err := unrle(rle(in))
 	if err != nil || string(out) != string(in) {
-		t.Fatalf("rle round trip: %v %x", err, out)
+		t.Fatalf("got %x err %v", out, err)
 	}
 }

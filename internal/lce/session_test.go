@@ -159,6 +159,11 @@ func mustHex(t *testing.T, s string) []byte {
 // 0xe0, 0xe5, 0xe9, plus multi-packet 87+0d, 0e+0b, 0e+e9+e9) through lce.Session into a fake Java 1.8.9 server and verifies
 // both the serverbound Java translation and the chunk update back to the Wii U after finish-digging.
 func TestRealCaptureClientPacketsAndDigging(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteSyntheticTemplates(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MINECRAFT_LCE_TMPL_DIR", dir)
 	// Real capture block (236, 71, 141) sits in chunk (14, 8), initially stone (block id 1, state 1<<4).
 	srv := startFakeJava(t, 237.07, 71.0, 142.85, 14, 8, 236, 71, 141, 1<<4)
 	defer srv.ln.Close()

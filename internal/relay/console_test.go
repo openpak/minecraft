@@ -34,6 +34,11 @@ func TestStationAddr(t *testing.T) {
 // captured host's messages (FF hello, 02 pre-login reply, login response, D6). It checks the order of nex calls, the joiner's
 // station URL, and that the joiner gets through traversal, mesh, login and into the world, then leaves.
 func TestConsoleJoinEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	if err := lce.WriteSyntheticTemplates(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MINECRAFT_LCE_TMPL_DIR", dir)
 	key := make([]byte, 32)
 	copy(key, "fedcba9876543210fedcba9876543210")
 	const gid, hostPID, pid = 9, 1570020176, 1358756791
