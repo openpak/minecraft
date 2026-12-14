@@ -8,11 +8,12 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X main.version=${VERSION}" -o /out/minecraft ./cmd/minecraft
 
-# The world volume must remain writable by the mapped host owner. Migrate existing /data ownership before changing the image user.
 FROM public.ecr.aws/docker/library/eclipse-temurin:8-jre@sha256:cba57bb506447fab0e462a01b9ef71b511a0c5cd182c5b05834702daa23cebff
 COPY --from=build /out/minecraft /minecraft
 ENV MINECRAFT_JAVA_DIR=/data
+RUN mkdir -p /data && chown 10001:10001 /data
 VOLUME /data
 EXPOSE 20270 22960/udp
 HEALTHCHECK --start-period=60s CMD ["/minecraft", "healthcheck"]
+USER 10001:10001
 ENTRYPOINT ["/minecraft"]

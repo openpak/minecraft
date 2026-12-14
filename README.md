@@ -36,3 +36,21 @@ and whether the first chunk decodes (the verification of the deployed stack with
 Live checks: `MC_JAVA_ADDR=127.0.0.1:25565` (a running 1.8.9 server) and `MC_CAPTURE_DIR` (the Wii U capture) enable more tests.
 
 License: AGPL-3.0-only.
+
+## Rootless container user
+
+The image runs as UID and GID 10001. Before updating an existing deployment,
+check that the service account owns the world volume and can access
+the required files. For rootless Podman, use these settings in the Quadlet
+`[Container]` section to map that account to the image user.
+
+```ini
+UserNS=keep-id:uid=10001,gid=10001
+User=10001:10001
+NoNewPrivileges=true
+DropCapability=all
+```
+
+Test with disposable data first. Verify startup, access to the mounted files
+and restart persistence. Keep the old image and unit together for rollback.
+Other runtimes need equivalent access for the image UID.

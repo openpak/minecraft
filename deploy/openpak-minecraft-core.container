@@ -6,6 +6,10 @@ Requires=openpak-postgres.service
 After=openpak-postgres.service
 
 [Container]
+UserNS=keep-id:uid=10001,gid=10001
+User=10001:10001
+NoNewPrivileges=true
+DropCapability=all
 ContainerName=openpak-minecraft-core
 Image=ghcr.io/openpak/minecraft:latest
 AutoUpdate=registry
