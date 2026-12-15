@@ -109,12 +109,23 @@ func (s *Session) SetState(state, detail string) {
 }
 
 // Attach connects the Wii U's PIA peer: send puts one reliable message to the console, drop closes the peer. It returns the handler of the
-// console's messages.
-func (s *Session) Attach(send func([]byte), drop func()) func([]byte) {
+// console's messages, or an error if the session has ended or another peer is already attached.
+func (s *Session) Attach(send func([]byte), drop func()) (func([]byte), error) {
 	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("session ended")
+	}
+	if s.send != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("session already attached")
+	}
+	if send == nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("nil send callback")
+	}
 	s.send, s.drop = send, drop
 	s.lastRx = time.Now()
-	ended := s.ended
 	s.mu.Unlock()
 	s.SetState("wiiu-connected", "the Wii U's PIA session is up")
 	s.pmu.Lock()
@@ -122,10 +133,10 @@ func (s *Session) Attach(send func([]byte), drop func()) func([]byte) {
 		s.wiiuSend(m)
 	}
 	s.pmu.Unlock()
-	if ended {
+	if s.Ended() {
 		s.finishWiiU()
 	}
-	return s.OnWiiU
+	return s.OnWiiU, nil
 }
 
 func (s *Session) takeEarly() [][]byte {

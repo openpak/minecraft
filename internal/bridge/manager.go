@@ -84,10 +84,12 @@ func (m *Manager) Attach(game string, hostPID, joinerPID uint32, send func([]byt
 	switch {
 	case s == nil:
 		return nil, fmt.Errorf("no session for PID %d in %s: nex did not push the join", joinerPID, game)
+	case s.HostPID != hostPID:
+		return nil, fmt.Errorf("host PID mismatch for PID %d in %s", joinerPID, game)
 	case s.Ended():
 		return nil, fmt.Errorf("session ended")
 	}
-	return s.Attach(send, drop), nil
+	return s.Attach(send, drop)
 }
 
 func key(game string, joinerPID uint32) string { return fmt.Sprintf("%s/%d", game, joinerPID) }

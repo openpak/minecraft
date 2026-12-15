@@ -43,28 +43,37 @@ type Bridge interface {
 	Attach(game string, hostPID, joinerPID uint32, send func([]byte), drop func()) (func([]byte), error)
 }
 
+type legPeer struct {
+	sess     *lce.Session // nil for bridged peers
+	peer     *pia5.Peer
+	added    time.Time
+	attached bool // true for LCE peers, and for bridged peers once Bridge.Attach succeeds
+}
+
 type leg struct {
-	id     int64
-	spec   LegSpec
-	key    []byte
-	cipher *pia5.Cipher
-	host   *pia5.Host
-	added  time.Time
-	hostID [20]byte
-	peers  map[netip.AddrPort]*lce.Session
+	id      int64
+	spec    LegSpec
+	key     []byte
+	cipher  *pia5.Cipher
+	host    *pia5.Host
+	added   time.Time
+	hostID  [20]byte
+	peers   map[netip.AddrPort]*legPeer
+	joiners map[uint32]bool // bridged JoinerPIDs registered for this leg
 }
 
 // Relay is the socket and its legs.
 type Relay struct {
-	Conn         net.PacketConn
-	Public       netip.AddrPort
-	Store        *store.Store
-	Bridge       Bridge // nil: no bridged legs
-	JavaAddr     string
-	HostName     string
-	ViewDistance int
-	LegTTL       time.Duration
-	Presence     *presence.Reporter // nil: players are not published to the account core
+	Conn           net.PacketConn
+	Public         netip.AddrPort
+	Store          *store.Store
+	Bridge         Bridge // nil: no bridged legs
+	JavaAddr       string
+	HostName       string
+	ViewDistance   int
+	LegTTL         time.Duration
+	PendingPeerTTL time.Duration      // how long an unattached bridged peer may linger before eviction (default min(60s, LegTTL))
+	Presence       *presence.Reporter // nil: players are not published to the account core
 
 	mu        sync.Mutex
 	unmatched map[netip.AddrPort]time.Time
@@ -90,6 +99,12 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 	r.mu.Lock()
 	for _, l := range r.legs {
 		if l.spec.Gathering == s.Gathering && l.spec.HostPID == s.HostPID && string(l.key) == string(key) {
+			if s.Game != "" && s.JoinerPID != 0 {
+				if l.joiners == nil {
+					l.joiners = map[uint32]bool{}
+				}
+				l.joiners[s.JoinerPID] = true
+			}
 			r.mu.Unlock()
 			return l.id, r.prepare(s)
 		}
@@ -102,7 +117,6 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.legs == nil {
 		r.legs, r.peers = map[int64]*leg{}, map[netip.AddrPort]*leg{}
 	}
@@ -110,7 +124,10 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 		r.next++
 		id = r.next
 	}
-	l := &leg{id: id, spec: s, key: key, cipher: c, added: time.Now(), peers: map[netip.AddrPort]*lce.Session{}}
+	l := &leg{id: id, spec: s, key: key, cipher: c, added: time.Now(), peers: map[netip.AddrPort]*legPeer{}}
+	if s.Game != "" && s.JoinerPID != 0 {
+		l.joiners = map[uint32]bool{s.JoinerPID: true}
+	}
 	rand.Read(l.hostID[:])
 	l.host = pia5.NewHost(c, r.Public, s.HostPID, func(to netip.AddrPort, h pia5.Header, n [8]byte, msgs []pia5.Message) {
 		r.Conn.WriteTo(c.Seal(h, n, msgs), net.UDPAddrFromAddrPort(to))
@@ -120,6 +137,7 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 		l.host.SetRVCID(BridgedRVCID)
 	}
 	r.legs[id] = l
+	r.mu.Unlock()
 	slog.Info("leg registered", "leg", id, "gathering", s.Gathering, "host_pid", s.HostPID, "game", s.Game)
 	return id, r.prepare(s)
 }
@@ -155,11 +173,18 @@ func (r *Relay) newPeer(l *leg, p *pia5.Peer) {
 		}
 		l.host.Close(p.Addr)
 		r.mu.Lock()
-		delete(l.peers, p.Addr)
-		delete(r.peers, p.Addr)
+		if cur, ok := l.peers[p.Addr]; ok && cur.peer == p {
+			delete(l.peers, p.Addr)
+		}
+		if r.peers[p.Addr] == l {
+			delete(r.peers, p.Addr)
+		}
 		r.mu.Unlock()
 	}
-	l.peers[p.Addr] = lce.NewSession(cfg, p, l.spec.HostPID)
+	sess := lce.NewSession(cfg, p, l.spec.HostPID)
+	r.mu.Lock()
+	l.peers[p.Addr] = &legPeer{sess: sess, peer: p, added: time.Now(), attached: true}
+	r.mu.Unlock()
 }
 
 // ProbeJoiner has the leg of a gathering probe a joiner's public address (the joiner asked the NEX server to make the host do so).
@@ -241,33 +266,74 @@ func (r *Relay) legFor(b []byte, from netip.AddrPort) *leg {
 func (r *Relay) housekeeping(ctx context.Context) {
 	t := time.NewTicker(100 * time.Millisecond)
 	defer t.Stop()
-	n := 0
+	sweepEvery := 30 * time.Second
+	if r.LegTTL > 0 && r.LegTTL < sweepEvery {
+		sweepEvery = r.LegTTL
+	}
+	if r.PendingPeerTTL > 0 && r.PendingPeerTTL < sweepEvery {
+		sweepEvery = r.PendingPeerTTL
+	}
+	lastSweep := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+		if time.Since(lastSweep) >= sweepEvery {
+			r.sweep()
+			lastSweep = time.Now()
+		}
 		r.mu.Lock()
 		legs := make([]*leg, 0, len(r.legs))
 		for _, l := range r.legs {
 			legs = append(legs, l)
 		}
-		if n++; n%300 == 0 { // every 30 s
-			ttl := r.LegTTL
-			if ttl == 0 {
-				ttl = 5 * time.Minute
-			}
-			for id, l := range r.legs {
-				if len(l.peers) == 0 && time.Since(l.added) > ttl {
-					delete(r.legs, id)
-					slog.Info("leg dropped, never connected", "leg", id)
-				}
-			}
-		}
 		r.mu.Unlock()
 		for _, l := range legs {
 			l.host.Tick()
 		}
+	}
+}
+
+// sweep evicts stale unattached bridged peers (e.g. failed NAT traversal) and drops idle legs whose TTL has elapsed.
+func (r *Relay) sweep() {
+	ttl := r.LegTTL
+	if ttl == 0 {
+		ttl = 5 * time.Minute
+	}
+	pendingTTL := r.PendingPeerTTL
+	if pendingTTL == 0 {
+		pendingTTL = 60 * time.Second
+		if ttl < pendingTTL {
+			pendingTTL = ttl
+		}
+	}
+	type stalePeer struct {
+		host *pia5.Host
+		addr netip.AddrPort
+	}
+	var closePeers []stalePeer
+	r.mu.Lock()
+	now := time.Now()
+	for id, l := range r.legs {
+		for addr, pe := range l.peers {
+			if !pe.attached && now.Sub(pe.added) > pendingTTL {
+				delete(l.peers, addr)
+				if r.peers[addr] == l {
+					delete(r.peers, addr)
+				}
+				closePeers = append(closePeers, stalePeer{host: l.host, addr: addr})
+				slog.Info("pending bridged peer dropped", "leg", id, "peer", addr.String())
+			}
+		}
+		if len(l.peers) == 0 && now.Sub(l.added) > ttl {
+			delete(r.legs, id)
+			slog.Info("leg dropped, never connected", "leg", id)
+		}
+	}
+	r.mu.Unlock()
+	for _, sp := range closePeers {
+		sp.host.Close(sp.addr)
 	}
 }

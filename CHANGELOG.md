@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.4
+
+Relay and bridge concurrency, session-hijack, and NAT-cleanup hardening:
+
+- **Synchronize `l.peers` writes in `internal/relay`**: hold `r.mu` when inserting non-bridged LCE sessions in `newPeer` (and verify peer ownership on removal) so concurrent `housekeeping()` and `Legs()` calls cannot race or crash with a concurrent map write.
+- **Prevent bridged session hijacking via spoofed PIA PID** (`internal/relay/bridge.go`, `internal/bridge/session.go`, `internal/bridge/manager.go`): `bridge.Session.Attach` now rejects attaching when a live peer is already attached (or the session has ended) instead of overwriting `send`/`drop`, `bridge.Manager.Attach` verifies the host PID, and `relay` rejects bridged peers whose PID was not registered for the leg.
+- **Evict stale pending bridged peers on failed NAT traversal** (`internal/relay`): track creation timestamps and attachment state for bridged peers, evicting unattached entries after `PendingPeerTTL` (default `min(60s, LegTTL)`) so NAT-blocked joiners do not permanently pin legs alive.
+- **Tests**: added race and regression tests covering concurrent `newPeer`/`housekeeping`/`Legs`, spoofed-PID and concurrent `Session.Attach` hijack rejection, and pending `bridgePeer` eviction and leg expiry.
+
 ## 0.4.2
 
 Real Wii U play packets and PIA transport keepalive from the first real-console session (`cap-20261110T2105Z`, leg 315, prds#162).

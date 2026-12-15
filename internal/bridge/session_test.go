@@ -61,14 +61,14 @@ func newRig(t *testing.T) *rig {
 	// the Wii U: its PIA session is attached before the PS3 leg is ready
 	r.cl = &lce.Client{Name: "WiiUPlayer", PID: 1570020199, HostPID: r.hostPID, Send: func(m []byte) {}}
 	r.cl.Send = func(m []byte) { r.s.OnWiiU(m) }
-	handle := r.s.Attach(func(m []byte) {
+	handle, err := r.s.Attach(func(m []byte) {
 		r.mu.Lock()
 		r.wiiu = append(r.wiiu, bytes.Clone(m))
 		r.mu.Unlock()
 		r.cl.OnGame(m)
 	}, func() {})
-	if handle == nil {
-		t.Fatal("no handler")
+	if err != nil || handle == nil {
+		t.Fatalf("attach: %v", err)
 	}
 	return r
 }
@@ -275,3 +275,79 @@ func u16str(s string) []byte {
 }
 
 func cstrT(b []byte) string { return cstr(b) }
+
+// TestSessionAttachRejectsHijack verifies that a live attached session cannot be overwritten by a second peer.
+func TestSessionAttachRejectsHijack(t *testing.T) {
+	s := NewSession("ps3:room", 10, 20, "Host", nil, nil, func() {})
+	var victimGot, attackerGot [][]byte
+	var mu sync.Mutex
+	victimDrop := false
+	attackerDrop := false
+
+	h1, err := s.Attach(func(m []byte) {
+		mu.Lock()
+		victimGot = append(victimGot, bytes.Clone(m))
+		mu.Unlock()
+	}, func() {
+		mu.Lock()
+		victimDrop = true
+		mu.Unlock()
+	})
+	if err != nil || h1 == nil {
+		t.Fatalf("initial attach failed: %v", err)
+	}
+
+	// Second attach from another peer must be rejected and must not overwrite send/drop.
+	if h2, err := s.Attach(func(m []byte) {
+		mu.Lock()
+		attackerGot = append(attackerGot, bytes.Clone(m))
+		mu.Unlock()
+	}, func() {
+		mu.Lock()
+		attackerDrop = true
+		mu.Unlock()
+	}); err == nil || h2 != nil {
+		t.Fatalf("second attach should fail, got handle=%t err=%v", h2 != nil, err)
+	}
+
+	// Host messages must still go only to the victim, and End must drop only the victim.
+	s.OnPS3(unhex(mc5Keep))
+	s.End("done")
+	wait(t, "victim drop", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return victimDrop
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(victimGot) == 0 {
+		t.Fatal("victim received no messages")
+	}
+	if len(attackerGot) != 0 || attackerDrop {
+		t.Fatalf("attacker was touched: msgs=%d drop=%v", len(attackerGot), attackerDrop)
+	}
+}
+
+// TestSessionAttachConcurrentRace verifies that concurrent Attach calls allow exactly one winner.
+func TestSessionAttachConcurrentRace(t *testing.T) {
+	s := NewSession("ps3:room", 10, 20, "Host", nil, nil, func() {})
+	const n = 16
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners := 0
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.Attach(func([]byte) {}, func() {}); err == nil {
+				mu.Lock()
+				winners++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if winners != 1 {
+		t.Fatalf("expected exactly 1 attach winner, got %d", winners)
+	}
+}

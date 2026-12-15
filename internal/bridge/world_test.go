@@ -128,7 +128,9 @@ func TestWorldStreamWalks(t *testing.T) {
 func TestWorldRelay(t *testing.T) {
 	var got [][]byte
 	s := NewSession("ps3:test", 1, 2, "PS3Test", nil, nil, func() {})
-	s.Attach(func(m []byte) { got = append(got, append([]byte(nil), m...)) }, func() {})
+	if _, err := s.Attach(func(m []byte) { got = append(got, append([]byte(nil), m...)) }, func() {}); err != nil {
+		t.Fatal(err)
+	}
 	game := worldGame(t)
 	for _, m := range worldMessages(t) {
 		if m.Kind != ps3p2p.KindPlain && m.Kind != ps3p2p.KindAcked {

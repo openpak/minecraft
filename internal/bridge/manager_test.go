@@ -78,3 +78,28 @@ func TestSessionsDoNotHang(t *testing.T) {
 		t.Fatal("a PS3 leg that never got into the game was not ended")
 	}
 }
+
+func TestManagerAttachRejectsDuplicateAndHostMismatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"online_id":"Me","country":"gb","domain":"gb.gb.np.playstation.net","ticket":"dGlja2V0","comm":"NPWR05636_00","passphrase":"` + strings.Repeat("ab", 128) + `"}`))
+	}))
+	defer srv.Close()
+	m := testManager(t, srv.URL, func(ctx context.Context, cfg ps3join.Config) (ps3join.Progress, error) {
+		<-ctx.Done()
+		return ps3join.Progress{}, nil
+	})
+	if err := m.Prepare("ps3:room", 100, 200); err != nil {
+		t.Fatal(err)
+	}
+	defer m.sessions[key("ps3:room", 200)].End("test done")
+
+	if _, err := m.Attach("ps3:room", 999, 200, func([]byte) {}, func() {}); err == nil {
+		t.Fatal("host PID mismatch was accepted")
+	}
+	if _, err := m.Attach("ps3:room", 100, 200, func([]byte) {}, func() {}); err != nil {
+		t.Fatalf("first attach failed: %v", err)
+	}
+	if _, err := m.Attach("ps3:room", 100, 200, func([]byte) {}, func() {}); err == nil {
+		t.Fatal("duplicate live attach was accepted")
+	}
+}
