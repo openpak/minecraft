@@ -123,3 +123,12 @@ The relay uses `MINECRAFT_SWITCH_NEX_URL` (default loopback TCP 22312),
 641-byte Wii U response template. The normal directory does not publish
 Switch worlds. The paired route is experimental. See
 [session mapping](docs/session-mapping.md#switch-edition-game-transport).
+
+On 2026-12-22, a Quay v688 guest joined a Harbor 1.0.17 survival world
+through v0.4.10. The clients showed each other's avatars and name tags.
+The host placed sand, the guest mined it, picked it up and replaced it.
+After more than five minutes the guest left through the menu. The host
+saved and reopened the world. The guest joined the new gathering and
+mined the same block again. A later reservation renewal failed with
+HTTP 409. This is a controlled two-player test. Automatic discovery,
+long-session reliability and Switch guests in Wii U worlds remain open.
