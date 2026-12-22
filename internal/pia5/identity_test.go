@@ -22,3 +22,35 @@ func TestStationFullPID(t *testing.T) {
 		t.Fatal("Wii U accepted a truncated player ID")
 	}
 }
+
+func TestPassiveJoinPinsProbeSource(t *testing.T) {
+	c, _ := NewCipher(make([]byte, 32), 22)
+	out := &sink{c: c}
+	host := netip.MustParseAddrPort("192.0.2.1:4500")
+	other := netip.MustParseAddrPort("192.0.2.1:4501")
+	j := Joiner{Passive: true, Conn: out, Cipher: c, Self: netip.MustParseAddrPort("192.0.2.2:22970"), PID: 0xbeef000011223344, HostPID: 0xabcd000011223344}
+	j.init()
+	j.kick()
+	reply := Message{Proto: ProtoProbe, Port: 2, Payload: probePayload(1, probeReply, uint64(j.CID)<<8)}
+	j.message(other, reply)
+	if j.traversed || len(out.take()) != 0 {
+		t.Fatal("unsolicited probe reply selected a host")
+	}
+	j.message(host, Message{Proto: ProtoProbe, Port: 1, Payload: probePayload(1, probeRequest, 42)})
+	if len(out.take()) != 3 {
+		t.Fatal("expected a reply and two probes")
+	}
+	j.message(other, reply)
+	if j.traversed || len(out.take()) != 0 {
+		t.Fatal("second endpoint replaced host")
+	}
+	j.message(host, reply)
+	msgs := out.take()
+	if !j.traversed || j.Host != host || len(msgs) != 1 {
+		t.Fatal("missing connection request")
+	}
+	req, ok := parseConnRequest(msgs[0].Payload)
+	if !ok || req.Public.PID != j.PID || req.DestPID != j.HostPID {
+		t.Fatal("station identities changed")
+	}
+}
