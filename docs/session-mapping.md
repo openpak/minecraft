@@ -243,3 +243,11 @@ outside those widths. Both captured Wii U vine updates agree with the
 block locations in the original columns. Observed Switch air, water and
 dirt updates had a zero final byte. Nonzero flags and secondary layers
 still need in-game verification.
+
+For offline Wii U host replay, `WiiUTerrainToSwitch` accepts full
+columns and single-block changes. Packet 35 sign-extends X and Z,
+retains the four flag bits and rejects a nonempty secondary state or a
+primary ID above 255. With `MC_CAPTURE_DIR` set, run
+`go test -v ./internal/lce/walk -run TestWiiUBlockChangesCapture` to
+check channel 1 changes against a byte-for-byte round trip. This checks
+encoding only. A live Switch guest still needs a Wii U host adapter.

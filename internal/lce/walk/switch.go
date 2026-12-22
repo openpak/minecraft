@@ -140,3 +140,27 @@ func switchBlockUpdate(b []byte) ([]byte, error) {
 	out := binary.BigEndian.AppendUint32([]byte{0x35}, packed)
 	return append(out, b[9], b[10], 0, 0), nil
 }
+
+// WiiUTerrainToSwitch converts a complete Wii U host column or single
+// block change. Reject secondary layers and extended IDs in either form.
+func WiiUTerrainToSwitch(p Packet) ([]byte, error) {
+	b := p.Raw
+	switch p.ID {
+	case 0x33:
+		return lcechunk.WiiUToSwitch(b)
+	case 0x35:
+		if len(b) != 9 || b[0] != p.ID {
+			return nil, ErrBad
+		}
+		if b[5]&0xf0 != 0 || binary.BigEndian.Uint16(b[7:]) != 0 {
+			return nil, lcechunk.ErrSwitchBlockRange
+		}
+		packed := binary.BigEndian.Uint32(b[1:])
+		x, y, z := int32(packed)>>22, packed>>14&255, int32(packed<<18)>>22
+		pos := uint64(x)<<38 | uint64(y)<<26 | uint64(z)&0x3ffffff
+		out := binary.BigEndian.AppendUint64([]byte{0x35}, pos)
+		return append(out, b[5], b[6], byte(packed&15)), nil
+	default:
+		return nil, ErrUnknown
+	}
+}

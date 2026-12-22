@@ -120,7 +120,7 @@ func TestWiiUColumnsCapture(t *testing.T) {
 		if p[1] != 1 || p[12] != 15 || p[13] != 255 || p[14] != 15 {
 			continue
 		}
-		out, err := lcechunk.WiiUToSwitch(p)
+		out, err := WiiUTerrainToSwitch(packet)
 		if errors.Is(err, lcechunk.ErrSwitchBlockRange) {
 			extended++
 			continue
@@ -223,6 +223,16 @@ func TestSwitchBlockUpdate(t *testing.T) {
 		if err != nil || len(q.Raw) != len(out) {
 			t.Fatal("invalid Wii U update")
 		}
+		back, err := WiiUTerrainToSwitch(q)
+		if tc.state > 0xfff {
+			if !errors.Is(err, lcechunk.ErrSwitchBlockRange) {
+				t.Fatal("accepted extended ID")
+			}
+			continue
+		}
+		if err != nil || !bytes.Equal(back, ps[0].Raw) {
+			t.Fatalf("round trip: %x %v", back, err)
+		}
 	}
 	for _, pos := range []uint64{512 << 38, 256 << 26, 512, 0x3fffdff} {
 		b := binary.BigEndian.AppendUint64([]byte{0x35}, pos)
@@ -230,4 +240,60 @@ func TestSwitchBlockUpdate(t *testing.T) {
 			t.Fatal("wrapped position")
 		}
 	}
+}
+
+func TestWiiUTerrainChanges(t *testing.T) {
+	b := []byte{0x35, 0x7f, 0xff, 0xdf, 0xff, 0x0f, 0xff, 0, 0}
+	p := Packet{ID: 0x35, Raw: b}
+	out, err := WiiUTerrainToSwitch(p)
+	if err != nil || !bytes.Equal(out, []byte{0x35, 0, 0, 0x7f, 0xc3, 0xfc, 0, 1, 0xff, 15, 255, 15}) {
+		t.Fatalf("positive limit: %x %v", out, err)
+	}
+	b[8] = 1
+	if _, err := WiiUTerrainToSwitch(p); !errors.Is(err, lcechunk.ErrSwitchBlockRange) {
+		t.Fatal("discarded secondary block")
+	}
+	p.Raw = b[:8]
+	if _, err := WiiUTerrainToSwitch(p); !errors.Is(err, ErrBad) {
+		t.Fatal("accepted incomplete change")
+	}
+}
+
+func TestWiiUBlockChangesCapture(t *testing.T) {
+	dir := os.Getenv("MC_CAPTURE_DIR")
+	if dir == "" {
+		t.Skip("set MC_CAPTURE_DIR for Wii U replay")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch0001.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, _, err := Walk(data, WiiU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var host SwitchHost
+	n := 0
+	for _, p := range packets {
+		if p.ID != 0x35 {
+			continue
+		}
+		out, err := WiiUTerrainToSwitch(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := Next(out, Switch)
+		if err != nil || len(q.Raw) != len(out) {
+			t.Fatalf("invalid Switch change: %v", err)
+		}
+		back, err := host.Convert(q)
+		if err != nil || !bytes.Equal(back, p.Raw) {
+			t.Fatalf("round trip failed for change %d: %v", n, err)
+		}
+		n++
+	}
+	if n == 0 {
+		t.Fatal("no block changes")
+	}
+	t.Logf("%d changes round-tripped", n)
 }
