@@ -24,6 +24,7 @@ type SwitchGuest struct {
 	URL, Key, HostAccount, GuestAccount string
 	Gathering                           uint32
 	Public                              netip.Addr
+	Bind                                netip.Addr
 	OnDatagram                          func(int, bool)
 	Debug                               func(uint8, uint8, int)
 	OnGame                              func([]byte)
@@ -68,8 +69,11 @@ func (s SwitchGuest) Run(ctx context.Context) error {
 	if s.URL == "" || s.Key == "" || s.Gathering == 0 || s.HostAccount == "" || s.GuestAccount == "" || s.HostAccount == s.GuestAccount || !s.Public.Is4() || s.Public.IsUnspecified() {
 		return errors.New("missing or invalid Switch guest configuration")
 	}
+	if s.Bind.IsValid() && !s.Bind.Is4() {
+		return errors.New("Switch bind address must be IPv4")
+	}
 	for p := uint16(22970); p <= 22979; p++ {
-		conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: int(p)})
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: s.Bind.AsSlice(), Port: int(p)})
 		if err != nil {
 			continue
 		}

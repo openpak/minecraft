@@ -92,9 +92,12 @@ Both accounts need linked Switch identities. The host should be alone in
 an open survival world and the guest signed out of Switch Edition.
 
 The command binds a free UDP port in 22970–22979 on the machine advertised by
-`MINECRAFT_SERVICE_STATION` (IPv4 address and port). It requests a guest
-seat, waits for an authenticated host probe, and reports packet counts and
-message sizes. It releases the seat on exit. The test stops at the station
+`MINECRAFT_SERVICE_STATION` (IPv4 address and port). On multi-address hosts, set
+`MINECRAFT_RELAY_ADDR` to the Wii U relay’s local IPv4 address and port. The
+command uses that address with its own free port so replies leave from the
+advertised interface. It requests a guest seat, waits for an authenticated
+host probe, and reports packet counts and message sizes.
+It releases the seat on exit. The test stops at the station
 mesh or after 25 seconds. Mesh admission alone does not verify game login,
 chunk delivery or Wii U interoperability. The command never advertises a
 Switch world to other platforms.

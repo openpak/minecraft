@@ -51,6 +51,13 @@ func joinSwitch() error {
 		},
 		OnJoined: func(*pia5.Joiner) { connected = true; fmt.Println("station mesh connected"); cancel() },
 	}
+	if bind := os.Getenv("MINECRAFT_RELAY_ADDR"); bind != "" {
+		local, e := netip.ParseAddrPort(bind)
+		if e != nil {
+			return errors.New("invalid MINECRAFT_RELAY_ADDR")
+		}
+		s.Bind = local.Addr()
+	}
 	err = s.Run(ctx)
 	if err == context.Canceled && connected {
 		return nil
