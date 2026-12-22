@@ -76,7 +76,9 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 		}
 		s := &switchSession{host: host, pid: pid, send: send, hello: r.Hello}
 		err = s.run(ctx, g, in)
-		slog.Info("Switch session ended", "gathering", gid, "spawn", s.spawn, "chunks", s.chunks, "err", err)
+		slog.Info("Switch session ended", "gathering", gid,
+			"hello", s.name != "", "roster", s.greeted, "prelogin", s.prelogin, "login", s.login,
+			"spawn", s.spawn, "chunks", s.chunks, "positionAck", s.positionAck, "err", err)
 	}()
 	return func(b []byte) {
 		// During account lookup and traversal the console is already ticking.
@@ -103,6 +105,7 @@ type switchSession struct {
 	buffers                         [3][]byte
 	station                         *pia5.Joiner
 	greeted, prelogin, login, spawn bool
+	positionAck                     bool
 	chunks                          int
 }
 
@@ -190,6 +193,9 @@ func (s *switchSession) fromConsole(b []byte) error {
 	for _, p := range packets {
 		var out []byte
 		switch p.ID {
+		case 0x87:
+			s.positionAck = s.spawn
+			out = p.Raw
 		case 0xe8:
 			out = lce.SwitchPreLogin(s.name)
 		case 1:

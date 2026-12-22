@@ -191,3 +191,9 @@ stream beginning at a packet boundary and including spawn. Run
 and the guest test settings. It uses a simulated Wii U client on loopback.
 It requires login, spawn and at least 100 chunk messages within 30 seconds.
 This tests the packet stream. Rendering and game input need both games.
+
+The paired relay records the last session milestones when it disconnects.
+`hello` means a Wii U greeting was received. `roster`, `prelogin`,
+`login` and `spawn` describe the Switch host's replies. `chunks` counts
+host column packets. `positionAck` means the Wii U client sent 87 after
+the host sent D6. Check the client screen to confirm rendering.
