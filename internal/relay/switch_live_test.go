@@ -70,7 +70,7 @@ func TestSwitchLiveRelay(t *testing.T) {
 	for ctx.Err() == nil {
 		time.Sleep(100 * time.Millisecond)
 		st := cl.Stats()
-		if st.Login && st.InWorld && st.Chunks >= 8 {
+		if st.Login && st.InWorld && st.Chunks >= 100 {
 			t.Logf("Wii U client accepted spawn and received %d chunk messages", st.Chunks)
 			cancel()
 			time.Sleep(time.Second)

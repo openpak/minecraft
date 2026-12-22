@@ -170,7 +170,7 @@ The E8/02 exchange confirmed network version 0x0780, big-endian in game
 packets. The 02 host record had a 32-byte player ID. The guest reached
 login, received D6 spawn and channel 2 chunks. The recorded channel 1
 sample walked as 182 packets with no remaining bytes. The Switch host
-login tail was 46 bytes. AddEntity and AddMob used 32-bit coordinates.
+login tail was 46 bytes. AddEntity, AddMob and TeleportEntity used 32-bit coordinates.
 The Wii U conversion handles only positions that fit the signed shorts.
 The survival login field mapping still needs console verification.
 
@@ -186,3 +186,5 @@ stream beginning at a packet boundary and including spawn. Run
 `go test ./internal/lce/walk -run TestSwitchHostStream`.
 `TestSwitchLiveRelay` additionally takes `MC_SWITCH_TRIAL` (gathering ID)
 and the guest test settings. It uses a simulated Wii U client on loopback.
+It requires login, spawn and at least 100 chunk messages within 30 seconds.
+This tests the packet stream. Rendering and game input need both games.

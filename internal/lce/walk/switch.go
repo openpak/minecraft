@@ -15,10 +15,14 @@ func SwitchHostPacket(p Packet, ids *UIDMap) ([]byte, error) {
 	switch p.ID {
 	case 0x33:
 		return lcechunk.SwitchToWiiU(b)
-	case 0x17, 0x18:
+	case 0x17, 0x18, 0x22:
 		// Entity positions are three ints in Switch and three shorts on Wii U.
 		r := rd{b: b, i: 3, d: Switch}
-		r.jutf()
+		if p.ID == 0x22 {
+			r.i = 1
+		} else {
+			r.jutf()
+		}
 		if p.ID == 0x17 {
 			r.skip(1)
 		} else {

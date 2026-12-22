@@ -38,12 +38,19 @@ var layouts = map[byte]func(*rd){
 			r.skip(6)
 		}
 	},
-	0x1D: func(r *rd) { r.skip(4 * r.varint()) },                                 // RemoveEntities 021ddd70
-	0x1E: func(r *rd) { r.skip(2) },                                              // MoveEntity 021dbff0
-	0x1F: func(r *rd) { r.skip(2 + 4) },                                          // MoveEntity::Pos 021dc81c: packed int
-	0x20: func(r *rd) { r.skip(2 + 3) },                                          // MoveEntity::Rot 021dcaec: byte, byte, bool
-	0x21: func(r *rd) { r.skip(2 + 4 + 2) },                                      // MoveEntity::PosRot 021dc4ec
-	0x22: func(r *rd) { r.varint(); r.skip(6 + 2 + 1) },                          // TeleportEntity
+	0x1D: func(r *rd) { r.skip(4 * r.varint()) }, // RemoveEntities 021ddd70
+	0x1E: func(r *rd) { r.skip(2) },              // MoveEntity 021dbff0
+	0x1F: func(r *rd) { r.skip(2 + 4) },          // MoveEntity::Pos 021dc81c: packed int
+	0x20: func(r *rd) { r.skip(2 + 3) },          // MoveEntity::Rot 021dcaec: byte, byte, bool
+	0x21: func(r *rd) { r.skip(2 + 4 + 2) },      // MoveEntity::PosRot 021dc4ec
+	0x22: func(r *rd) {
+		r.varint()
+		if r.d == Switch {
+			r.skip(12 + 2 + 1)
+		} else {
+			r.skip(6 + 2 + 1)
+		}
+	}, // TeleportEntity
 	0x23: func(r *rd) { r.varint(); r.skip(1) },                                  // RotateHead
 	0x26: func(r *rd) { r.skip(9) },                                              // EntityEvent: int, byte, int
 	0x27: func(r *rd) { r.skip(8) },                                              // SetEntityLink
