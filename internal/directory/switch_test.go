@@ -33,3 +33,33 @@ func TestSwitchWorlds(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		platform     Platform
+		version      string
+		size, offset int
+		prefix       [2]byte
+	}{
+		{"switch", "00110000", 356, 336, [2]byte{0x80, 0x07}},
+		{"wiiu", "", 212, 195, [2]byte{0x08, 0x81}},
+	} {
+		buf := make([]byte, tc.size)
+		copy(buf, tc.prefix[:])
+		for flags, want := range map[byte]string{0x89: Friends, 0x8d: FriendsOfFriend, 0x8f: "unknown", 0: "unknown"} {
+			buf[tc.offset] = flags
+			if got := NativeVisibility(tc.platform, tc.version, buf); got != want {
+				t.Errorf("%s flag %x got %s want %s", tc.platform, flags, got, want)
+			}
+		}
+		buf[tc.offset] = 0x8d
+		if tc.platform == "switch" && NativeVisibility("switch", "unknown", buf) != "unknown" {
+			t.Fatal("unmeasured update")
+		}
+		for _, bad := range [][]byte{nil, buf[:tc.size-1], append(buf, 0), make([]byte, tc.size)} {
+			if NativeVisibility(tc.platform, tc.version, bad) != "unknown" {
+				t.Fatal("bad layout accepted")
+			}
+		}
+	}
+}

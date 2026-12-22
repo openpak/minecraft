@@ -48,3 +48,31 @@ func SwitchWorlds(ctx context.Context, base, key string) ([]SwitchWorld, error) 
 	}
 	return rows, nil
 }
+
+// NativeVisibility reports the observed in-game toggle for survival worlds.
+// Unknown layouts and flag combinations must never imply permission to join.
+func NativeVisibility(platform Platform, version string, b []byte) string {
+	var flags byte
+	switch platform {
+	case "switch":
+		if version != "00110000" || len(b) != 356 || b[0] != 0x80 || b[1] != 0x07 {
+			return "unknown"
+		}
+		flags = b[336]
+	case "wiiu":
+		if len(b) != wiiuBufLen || b[0] != 0x08 || b[1] != 0x81 {
+			return "unknown"
+		}
+		flags = b[wiiuVis]
+	default:
+		return "unknown"
+	}
+	switch flags {
+	case 0x89:
+		return Friends
+	case 0x8d:
+		return FriendsOfFriend
+	default:
+		return "unknown"
+	}
+}

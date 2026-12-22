@@ -54,7 +54,7 @@ Proof per field:
 * **Net versions**: above. Both builds enforce strict equality, so each side is always given its own value.
 * **Host name, PS3 +0x14**: **log** (`PS3Test` at 0x14..0x1a of 0x55, a lone host named PS3Test). The width 17 is a **guess** (the next non-zero byte of the capture is at +0x25; the 01.02 notes say 18 bytes at +0x02, a different layout).
 * **Host name, Wii U +0x17 and +0x02**: **capture** (N1: the host row has the name at both places, `OpenPak` in our copy). The widths are a **guess**: the first copy is cut at 9 bytes because the capture has a used byte at +0x0b; a real host's longer name may overlap there, in which case this is wrong.
-* **Visibility, Wii U**: **code** (`gameSpecificCanJoinMatchmakeSession` reads `ApplicationBuffer[0xc3] == 0x8F`, from the Pretendo title this fork is based on). The captured row has `0x8d`, so friends-only is `0x8d` (**capture**).
+* **Visibility, Wii U**: **code** (`gameSpecificCanJoinMatchmakeSession` reads `ApplicationBuffer[0xc3] == 0x8F`, from the Pretendo title this fork is based on). The older bridge treats `0x8d` as friends-only. See the native survival measurements below for the conflicting console setting.
 * **Visibility, PS3**: **guess**. The captured PS3 byte at +0xa7 is `0x9d`, the twin of the Wii U `0x8d` two bytes into the same `3c 8d` / `3c 9d` pair, at the same distance from the player count; `0xf` low nibble for friends of friends is carried over, nobody has seen a PS3 friends-of-friends game.
 * **Players, PS3 +0xae**: **log** (value 1 for the lone host) and **static** (01.02 `ps3-static` §2.4: "u8 player count at +0xae, the popcount of the host's local mask"; 01.84 keeps the offsets). **Players, Wii U +0xca**: **guess** (the same structural position as the PS3 byte; the capture row holds 2). `Hosted` on the Wii U side does not use it: the count is the number of participants nex lists (**code**).
 * **Joinable flag, PS3 +0xad**: **log** (1) and **static** (the 01.84 room-list filter at 0xc87dec drops a room whose +0xad is 0). Wii U +0xc9: **capture** (1, template).
@@ -116,3 +116,26 @@ OpenPak account when known) and `Data`, verbatim:
 * PS3 np-community (`GET /internal/bridge/signaling`): `signal` {from JID, to JID, type, id, stanza (the whole stanza)}: NP signaling addressed to a bridged host's JID, which no console holds. The stanza is then handled as before.
 
 All are also logged in full by the service that saw them.
+
+## Native survival worlds
+
+On 2026-12-22, a Switch Edition 1.0.17 host in Harbor and a Wii U v688
+host in Quay each created and reloaded a survival world. With the two
+hosts online together each reported one player in its own world. Neither
+Join tab showed the other world. The two host accounts had an accepted friendship.
+
+| Native application buffer | Length | First two bytes | Friends of friends off | On |
+| --- | ---: | --- | --- | --- |
+| Switch Edition, title version 00110000 | 356 | 80 07 | +336 = 89 | +336 = 8d |
+| Wii U Edition v688 | 212 | 08 81 | +195 = 89 | +195 = 8d |
+
+Offsets are decimal and bytes hexadecimal. The Switch runs alternated
+off/on/off/on while policy stayed 95. Wii U changed from off to on.
+The first two Switch bytes are a signature here. Their numeric meaning
+has not been verified. The Switch buffer changes while the world loads.
+
+The older bridge convention in section 2 uses 8d/8f. It does not describe
+the observed native toggle. Keep native inspection separate from that
+convention until the admission checks and existing advertisements can
+migrate together. Never forward a native buffer directly to the other
+edition. No Switch gameplay handshake or packet translation is established.

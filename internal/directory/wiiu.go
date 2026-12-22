@@ -164,7 +164,7 @@ func (w *WiiU) resolveAccount(ctx context.Context, account string) (uint32, erro
 	return out.PID, nil
 }
 
-type wiiuGathering struct {
+type WiiUGathering struct {
 	Gathering    uint32   `json:"gathering"`
 	HostPID      uint32   `json:"host_pid"`
 	Participants []uint64 `json:"participants"`
@@ -175,8 +175,8 @@ type wiiuGathering struct {
 
 // Hosted lists the gatherings real Wii Us host (nex leaves its own bridged ones out).
 func (w *WiiU) Hosted(ctx context.Context) ([]Game, error) {
-	var gs []wiiuGathering
-	if err := callJSON(ctx, w.HTTP, "GET", w.Nex+"/internal/minecraft/gatherings", w.NexKey, nil, &gs); err != nil {
+	gs, err := w.Gatherings(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var out []Game
@@ -266,4 +266,11 @@ func (w *WiiU) Joins(ctx context.Context) ([]Join, error) {
 		out = append(out, Join{Time: j.Time, Game: j.Game, Platform: "wiiu", Kind: j.Kind, Who: Who{Native: strconv.FormatUint(uint64(j.PID), 10), Account: acct}, Data: j.Data, Err: j.Err})
 	}
 	return out, nil
+}
+
+// Gatherings returns native metadata without account lookup or advertisement.
+func (w *WiiU) Gatherings(ctx context.Context) ([]WiiUGathering, error) {
+	var gs []WiiUGathering
+	err := callJSON(ctx, w.HTTP, "GET", w.Nex+"/internal/minecraft/gatherings", w.NexKey, nil, &gs)
+	return gs, err
 }

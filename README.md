@@ -70,3 +70,10 @@ The recorded Wii U client replay uses synthetic outbound templates and
 requires `game_h2j_chhello-ff.bin` and the .bin and .idx files for host channels 1 and 2 under
 `MC_CAPTURE_DIR`. Runtime templates remain separate in `MINECRAFT_LCE_TMPL_DIR`
 (default `/data/lce/tmpl`).
+
+Use `minecraft switchworlds -with-wiiu` to include console-hosted Wii U
+gatherings. Set `MINECRAFT_NEX_URL` (Wii U port 22742) and
+`MINECRAFT_INTERNAL_KEY` in addition to the Switch settings. The command
+reads each listener once. The returned platform and gathering together
+identify a world. Visibility is observational only. See
+[the measured layouts](docs/session-mapping.md#native-survival-worlds).
