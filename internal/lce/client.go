@@ -47,6 +47,7 @@ type ClientStats struct {
 	EntityID                            int32
 	Packets, Chunks                     int
 	Disconnect                          string // the host's FF reason, if it sent one
+	StreamError                         error  // first channel 1 parsing failure
 	X, Y, Z                             float64
 }
 
@@ -154,6 +155,7 @@ func (c *Client) Stats() ClientStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.stats
+	s.StreamError = c.walkErr
 	s.X, s.Y, s.Z = c.x, c.y, c.z
 	return s
 }

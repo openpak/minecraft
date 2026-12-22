@@ -190,7 +190,12 @@ stream beginning at a packet boundary and including spawn. Run
 `TestSwitchLiveRelay` additionally takes `MC_SWITCH_TRIAL` (gathering ID)
 and the guest test settings. It uses a simulated Wii U client on loopback.
 It requires login, spawn and at least 100 chunk messages within 30 seconds.
-This tests the packet stream. Rendering and game input need both games.
+Set `MC_SWITCH_HOLD=70s` for a sustained run. The timer starts after
+the spawn and chunk threshold. A later channel 1 packet must arrive
+with the relay still connected. A disconnect or stream parsing error
+fails the run even if the earlier counters met the threshold. Durations
+up to 10 minutes are accepted. Allow enough time with `go test -timeout`.
+Rendering and game input need both games.
 
 The paired relay records the last session milestones when it disconnects.
 `hello` means a Wii U greeting was received. `roster`, `prelogin`,

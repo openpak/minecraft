@@ -116,3 +116,20 @@ func TestClientRecordedHostStream(t *testing.T) {
 		t.Fatalf("incomplete host replay: packets=%d chunks=%d sent=%x walk=%v", st.Packets, st.Chunks, sent, c.walkErr)
 	}
 }
+
+func TestClientReportsStoppedStream(t *testing.T) {
+	c := new(Client)
+	c.OnGame([]byte{0, chPackets, 0, 0, 0})
+	if c.Stats().StreamError != nil {
+		t.Fatal("partial keepalive stopped stream")
+	}
+	c.OnGame([]byte{0, chPackets, 0, 0, 0x38})
+	st := c.Stats()
+	if st.StreamError == nil || st.Packets != 1 {
+		t.Fatalf("missing error after valid packet: %+v", st)
+	}
+	c.OnGame([]byte{0, chPackets, 0, 0, 0, 0, 0})
+	if next := c.Stats(); next.StreamError == nil || next.Packets != 1 {
+		t.Fatal("cleared stream error")
+	}
+}

@@ -29,7 +29,15 @@ func TestSwitchLiveRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("MINECRAFT_LCE_TMPL_DIR", dir)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	var hold time.Duration
+	if v := os.Getenv("MC_SWITCH_HOLD"); v != "" {
+		var err error
+		hold, err = time.ParseDuration(v)
+		if err != nil || hold < 0 || hold > 10*time.Minute {
+			t.Fatal("MC_SWITCH_HOLD must be a duration between 0s and 10m")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second+hold)
 	defer cancel()
 	g := SwitchGuest{Public: netip.MustParseAddrPort(os.Getenv("MINECRAFT_SERVICE_STATION")).Addr(), Bind: netip.MustParseAddrPort(os.Getenv("MINECRAFT_RELAY_ADDR")).Addr(), URL: os.Getenv("MINECRAFT_SWITCH_NEX_URL"), Key: os.Getenv("MINECRAFT_INTERNAL_KEY")}
 	router := &SwitchRouter{Context: ctx, Guest: g, Hello: lce.Tmpl("hello_ff.bin"), Resolve: func(_ context.Context, p uint32) (string, error) {
@@ -67,10 +75,34 @@ func TestSwitchLiveRelay(t *testing.T) {
 	}
 	cl.Start()
 	defer cl.Stop()
+	var until time.Time
+	var seen bool
+	var lastPackets int
 	for ctx.Err() == nil {
 		time.Sleep(100 * time.Millisecond)
 		st := cl.Stats()
+		// Stats survive a disconnect. Never pass on a stale chunk count.
+		_, active := router.active.Load(uint32(92))
+		seen = seen || active || st.HostHello
+		if seen && !active {
+			t.Fatalf("relay closed after %d chunks", st.Chunks)
+		}
+		if st.StreamError != nil || st.Disconnect != "" {
+			t.Fatalf("stream error=%v disconnect=%q", st.StreamError, st.Disconnect)
+		}
 		if st.Login && st.InWorld && st.Chunks >= 100 {
+			if hold > 0 {
+				if until.IsZero() {
+					until = time.Now().Add(hold)
+				}
+				if time.Now().Before(until) {
+					lastPackets = st.Packets
+					continue
+				}
+				if st.Packets == lastPackets {
+					continue
+				}
+			}
 			t.Logf("Wii U client accepted spawn and received %d chunk messages", st.Chunks)
 			cancel()
 			time.Sleep(time.Second)
