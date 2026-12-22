@@ -21,12 +21,17 @@ func unhex(s string) []byte {
 	return b
 }
 
-func TestClientSyntheticHandshake(t *testing.T) {
+func useClientTemplates(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := WriteSyntheticTemplates(dir); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MINECRAFT_LCE_TMPL_DIR", dir)
+}
+
+func TestClientSyntheticHandshake(t *testing.T) {
+	useClientTemplates(t)
 
 	var sent [][]byte
 	c := &Client{Name: "TestUser", PID: 1663490424, HostPID: 0x5d949b50, Send: func(m []byte) { sent = append(sent, m) }}
@@ -74,19 +79,40 @@ func TestClientRecordedHostStream(t *testing.T) {
 	if dir == "" {
 		t.Skip("MC_CAPTURE_DIR not set")
 	}
-	var sent int
-	c := &Client{Name: "WiiTest", PID: 1358756791, HostPID: 0x5d949b50, Send: func([]byte) { sent++ }}
+	useClientTemplates(t)
+	var sent []byte
+	c := &Client{Name: "WiiTest", PID: 1358756791, HostPID: 0x5d949b50, Send: func(b []byte) {
+		if len(b) < 3 || b[0] != 0 || b[1] != chPackets {
+			t.Fatal("invalid outgoing frame")
+		}
+		sent = append(sent, b[2])
+	}}
+	hello, err := os.ReadFile(filepath.Join(dir, "game_h2j_chhello-ff.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.OnGame(hello)
 	for _, ch := range []byte{1, 2} {
 		b, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch000"+string('0'+ch)+".bin"))
 		if err != nil {
-			t.Skip(err)
+			t.Fatal(err)
 		}
-		idx, _ := os.ReadFile(filepath.Join(dir, "game_h2j_ch000"+string('0'+ch)+".idx"))
+		idx, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch000"+string('0'+ch)+".idx"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, l := range strings.Split(strings.TrimSpace(string(idx)), "\n") {
 			var tm float64
 			var o, n int
-			fmt.Sscan(l, &tm, &o, &n)
+			if _, err := fmt.Sscan(l, &tm, &o, &n); err != nil || o < 0 || n <= 0 || o > len(b)-n {
+				t.Fatalf("invalid channel %d index row %q", ch, l)
+			}
 			c.OnGame(append([]byte{0, ch}, b[o:o+n]...))
 		}
+	}
+	st := c.Stats()
+	t.Logf("packets=%d chunks=%d", st.Packets, st.Chunks)
+	if !st.HostHello || !st.PreLogin || !st.Login || !st.InWorld || st.Chunks != 400 || !bytes.HasPrefix(sent, []byte{0xe8, 0x01, 0x87}) || c.walkErr != nil {
+		t.Fatalf("incomplete host replay: packets=%d chunks=%d sent=%x walk=%v", st.Packets, st.Chunks, sent, c.walkErr)
 	}
 }

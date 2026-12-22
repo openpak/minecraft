@@ -54,3 +54,19 @@ DropCapability=all
 Test with disposable data first. Verify startup, access to the mounted files
 and restart persistence. Keep the old image and unit together for rollback.
 Other runtimes need equivalent access for the image UID.
+
+## Nintendo Switch Edition discovery
+
+Run `minecraft switchworlds` with `MINECRAFT_SWITCH_NEX_URL` set to the
+internal Switch Edition HTTP listener (port 22312) and `MINECRAFT_SWITCH_KEY`
+supplied from its `NX_INTERNAL_KEY`. The command prints one JSON record per
+verified host gathering, with occupancy, participation flags, title version,
+application buffer size and a Wii U length/version check. Empty output on
+success means there were no verified host gatherings. A match checks only
+212 bytes and a big-endian 0x0881 prefix. It cannot establish join permission,
+transport compatibility or shared gameplay. No worlds are advertised.
+
+The recorded Wii U client replay uses synthetic outbound templates and
+requires `game_h2j_chhello-ff.bin` and the .bin and .idx files for host channels 1 and 2 under
+`MC_CAPTURE_DIR`. Runtime templates remain separate in `MINECRAFT_LCE_TMPL_DIR`
+(default `/data/lce/tmpl`).

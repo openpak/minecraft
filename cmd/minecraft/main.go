@@ -19,6 +19,8 @@ func main() {
 		err = serve()
 	case "joinprobe":
 		err = joinprobe()
+	case "switchworlds":
+		err = switchWorlds()
 	case "joinconsole":
 		err = joinconsole()
 	case "joinps3":
@@ -28,7 +30,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("usage: minecraft [serve|joinprobe|joinconsole|joinps3|healthcheck|version]")
+		err = fmt.Errorf("usage: minecraft [serve|joinprobe|switchworlds|joinconsole|joinps3|healthcheck|version]")
 	}
 	if err != nil {
 		slog.Error("minecraft", "err", err)
