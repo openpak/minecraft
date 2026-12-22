@@ -14,17 +14,21 @@ import (
 	"github.com/openpak/minecraft/internal/presence"
 )
 
-// pairSwitch manually advertises one controlled test world to Wii U.
+// pairSwitch advertises one controlled test world to Wii U.
 // The directory never mirrors arbitrary Switch worlds to other services.
 func pairSwitch() (err error) {
 	fs := flag.NewFlagSet("pairswitch", flag.ContinueOnError)
+	watch := fs.Bool("watch", false, "follow the configured Switch host until stopped")
 	gid := fs.Uint64("gathering", 0, "Switch test gathering")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
+	if *watch == (*gid != 0) || fs.NArg() != 0 || *gid > 1<<32-1 {
+		return errors.New("specify either -watch or a valid -gathering ID")
+	}
 	host, guest := os.Getenv("MINECRAFT_TEST_HOST"), os.Getenv("MINECRAFT_TEST_GUEST")
 	w := &directory.WiiU{Nex: os.Getenv("MINECRAFT_NEX_URL"), NexKey: os.Getenv("MINECRAFT_INTERNAL_KEY"), ResolveURL: os.Getenv("MINECRAFT_RESOLVE_URL"), ResolveKey: os.Getenv("MINECRAFT_RESOLVE_KEY")}
-	if *gid == 0 || *gid > 1<<32-1 || host == "" || guest == "" || host == guest || w.Nex == "" || w.NexKey == "" || w.ResolveURL == "" || w.ResolveKey == "" || os.Getenv("MINECRAFT_CORE_ADDRESS") == "" || os.Getenv("MINECRAFT_CORE_INTERNAL_KEY") == "" {
+	if host == "" || guest == "" || host == guest || w.Nex == "" || w.NexKey == "" || w.ResolveURL == "" || w.ResolveKey == "" || os.Getenv("MINECRAFT_CORE_ADDRESS") == "" || os.Getenv("MINECRAFT_CORE_INTERNAL_KEY") == "" {
 		return errors.New("missing pairing settings")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -37,6 +41,10 @@ func pairSwitch() (err error) {
 	pid, e := w.ResolveAccount(ctx, guest)
 	if e != nil {
 		return errors.New("guest has no Wii U account")
+	}
+	if *watch {
+		watcher := switchWatch{sink: w, host: host, guest: pid}
+		return watcher.run(ctx, os.Getenv("MINECRAFT_SWITCH_NEX_URL"), os.Getenv("MINECRAFT_SWITCH_KEY"))
 	}
 	id := fmt.Sprintf("switch:%d:%d", *gid, pid)
 	worlds, e := directory.SwitchWorlds(ctx, os.Getenv("MINECRAFT_SWITCH_NEX_URL"), os.Getenv("MINECRAFT_SWITCH_KEY"))

@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,11 @@ type SwitchRouter struct {
 
 func trialID(game string, pid uint32) (uint32, error) {
 	fields := strings.Split(game, ":")
+	if len(fields) == 4 && len(fields[3]) == 16 {
+		if _, err := hex.DecodeString(fields[3]); err == nil {
+			fields = fields[:3]
+		}
+	}
 	if len(fields) == 3 && fields[0] == "switch" && pid != 0 && fields[2] == strconv.FormatUint(uint64(pid), 10) {
 		if id, err := strconv.ParseUint(fields[1], 10, 32); err == nil && id != 0 {
 			return uint32(id), nil

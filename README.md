@@ -130,5 +130,19 @@ The host placed sand, the guest mined it, picked it up and replaced it.
 After more than five minutes the guest left through the menu. The host
 saved and reopened the world. The guest joined the new gathering and
 mined the same block again. A later reservation renewal failed with
-HTTP 409. This is a controlled two-player test. Automatic discovery,
+HTTP 409. This is a controlled two-player test. Unpaired discovery,
 long-session reliability and Switch guests in Wii U worlds remain open.
+
+For paired discovery across saves, start a single `minecraft pairswitch
+-watch` process before opening the world. Use the same credentials,
+`MINECRAFT_TEST_HOST` and `MINECRAFT_TEST_GUEST` as the one-shot command.
+Do not run both modes for one host. The watch checks Switch worlds every
+five seconds, advertises one eligible solo world and renews every 30
+seconds. Occupancy, an ambiguous host, a failed lookup or a closed room
+withdraws the advertisement. The guest can refresh the Join tab once
+the host is alone again. Stop the watch with SIGINT or SIGTERM.
+
+Use the same release on the relay. The watch appends a 16-digit hex
+generation to `switch:<gathering>:<guest PID>` for each new advertisement
+so returning guests receive a fresh Wii U roster. Refreshes retain the
+generation. The guest PID and Switch friendship checks still apply.
