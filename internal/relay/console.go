@@ -226,7 +226,7 @@ func (cj ConsoleJoin) Run(ctx context.Context) (ConsoleResult, error) {
 
 	var mu sync.Mutex
 	lastRx := time.Now()
-	j := &pia5.Joiner{Conn: conn, Cipher: cipher, PID: cj.PID, HostPID: jr.HostPID, Self: self, CID: cid, RVCID: JoinerRVCID, Targets: targets,
+	j := &pia5.Joiner{Conn: conn, Cipher: cipher, PID: uint64(cj.PID), HostPID: uint64(jr.HostPID), Self: self, CID: cid, RVCID: JoinerRVCID, Targets: targets,
 		Joined: make(chan struct{})}
 	if lp := netip.MustParseAddrPort(conn.LocalAddr().String()); lp.Addr().IsValid() && !lp.Addr().IsUnspecified() && lp.Addr() != claim {
 		j.Private = lp

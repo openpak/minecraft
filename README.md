@@ -81,3 +81,20 @@ identify a world. Visibility is observational only. See
 On Switch rows, `mapped` reports whether the native metadata can be read
 as a directory game. A loading world or stale player count can read false.
 No account IDs, player names or application buffers are printed.
+
+## Nintendo Switch Edition guest transport test
+
+Run `minecraft joinswitch -gathering ID` from the bridge host with a
+dedicated pair of mutually accepted friends. Set `MINECRAFT_SWITCH_NEX_URL`
+and `MINECRAFT_INTERNAL_KEY` for the private listener. Supply the host and
+guest core account IDs in `MINECRAFT_TEST_HOST` and `MINECRAFT_TEST_GUEST`.
+Both accounts need linked Switch identities. The host should be alone in
+an open survival world and the guest signed out of Switch Edition.
+
+The command binds a free UDP port in 3658–3667 on the machine advertised by
+`MINECRAFT_SERVICE_STATION` (IPv4 address and port). It requests a guest
+seat, waits for an authenticated host probe, and reports packet counts and
+message sizes. It releases the seat on exit. The test stops at the station
+mesh or after 25 seconds. Mesh admission alone does not verify game login,
+chunk delivery or Wii U interoperability. The command never advertises a
+Switch world to other platforms.

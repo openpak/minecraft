@@ -45,7 +45,7 @@ func Probe(ctx context.Context, host netip.AddrPort, gathering uint32, hostPID u
 	}
 	var mu sync.Mutex
 	var got [][]byte
-	j := &pia5.Joiner{Conn: jc, Host: host, Cipher: cipher, PID: pid, HostPID: hostPID, Self: self, Joined: make(chan struct{})}
+	j := &pia5.Joiner{Conn: jc, Host: host, Cipher: cipher, PID: uint64(pid), HostPID: uint64(hostPID), Self: self, Joined: make(chan struct{})}
 	j.OnGame = func(b []byte) {
 		mu.Lock()
 		got = append(got, b)

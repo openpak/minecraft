@@ -13,9 +13,10 @@ import (
 
 // Loc is a station location (35 bytes): the public or private address plus the identities NEX knows the station by.
 type Loc struct {
-	Addr            netip.AddrPort
-	PID, CID, RVCID uint32
-	NATType         uint8 // 3 on a public location, 0 on a private one
+	Addr       netip.AddrPort
+	PID        uint64
+	CID, RVCID uint32
+	NATType    uint8 // 3 on a public location, 0 on a private one
 }
 
 const locLen = 35
@@ -25,7 +26,7 @@ func (l Loc) marshal() []byte {
 	a := l.Addr.Addr().As4()
 	copy(b, a[:])
 	binary.BigEndian.PutUint16(b[4:], l.Addr.Port())
-	binary.BigEndian.PutUint32(b[10:], l.PID)
+	binary.BigEndian.PutUint64(b[6:], l.PID)
 	binary.BigEndian.PutUint32(b[14:], l.CID)
 	binary.BigEndian.PutUint32(b[18:], l.RVCID)
 	copy(b[22:], []byte{1, 0x0f, 0, 1, 2, l.NATType, 0}) // url type, sid, stream, NAT mapping, NAT filter, NAT type, probe init
@@ -34,14 +35,14 @@ func (l Loc) marshal() []byte {
 
 func parseLoc(b []byte) Loc {
 	return Loc{Addr: netip.AddrPortFrom(netip.AddrFrom4([4]byte(b[0:4])), binary.BigEndian.Uint16(b[4:])),
-		PID: binary.BigEndian.Uint32(b[10:]), CID: binary.BigEndian.Uint32(b[14:]), RVCID: binary.BigEndian.Uint32(b[18:]), NATType: b[27]}
+		PID: binary.BigEndian.Uint64(b[6:]), CID: binary.BigEndian.Uint32(b[14:]), RVCID: binary.BigEndian.Uint32(b[18:]), NATType: b[27]}
 }
 
 // connRequest is a station connection request (type 1): 91 bytes, `inverse` set on the answer to the peer's own request.
 type connRequest struct {
 	ConnID, Version uint8
 	Inverse         bool
-	DestPID         uint32 // the PID of the station the request is addressed to, as the sender knows it
+	DestPID         uint64 // the PID of the station the request is addressed to, as the sender knows it
 	DestCID         uint32
 	DestConn        uint8
 	Public, Private Loc
@@ -65,16 +66,16 @@ func parseConnRequest(p []byte) (connRequest, bool) {
 	if len(p) < 4+13+2*locLen+4 {
 		return connRequest{}, false
 	}
-	return connRequest{ConnID: p[1], Version: p[2], Inverse: p[3] != 0, DestPID: binary.BigEndian.Uint32(p[8:]), DestCID: binary.BigEndian.Uint32(p[12:]),
+	return connRequest{ConnID: p[1], Version: p[2], Inverse: p[3] != 0, DestPID: binary.BigEndian.Uint64(p[4:]), DestCID: binary.BigEndian.Uint32(p[12:]),
 		DestConn: p[16], Public: parseLoc(p[17:]), Private: parseLoc(p[17+locLen:]), AckID: binary.BigEndian.Uint32(p[17+2*locLen:])}, true
 }
 
 // connResponse is our station connection response (type 2): 255 bytes, the layout is only partly mapped; unmapped bytes are the
 // captured console's (docs/provenance.md P5).
-func connResponse(version uint8, peerPID, peerCID uint32, ack uint32) []byte {
+func connResponse(version uint8, peerPID uint64, peerCID uint32, ack uint32) []byte {
 	b := make([]byte, 255)
 	copy(b, []byte{2, 0, version, 3}) // type, result ok, station version, platform Wii U
-	binary.BigEndian.PutUint32(b[9:], peerPID)
+	binary.BigEndian.PutUint64(b[5:], peerPID)
 	binary.BigEndian.PutUint32(b[13:], peerCID)
 	copy(b[17:], "Friend")
 	copy(b[52:], []byte{2, 1, 1, 1})
@@ -164,7 +165,7 @@ type Peer struct {
 }
 
 // PID is the joiner's PID from its connection request.
-func (p *Peer) PID() uint32 { return p.req.Public.PID }
+func (p *Peer) PID() uint32 { return uint32(p.req.Public.PID) }
 
 // Out sends a packet's worth of messages to a peer. The default seals and writes to the host's socket; tests replace it.
 type Out func(to netip.AddrPort, h Header, nonce [8]byte, msgs []Message)
@@ -205,7 +206,7 @@ func (h *Host) SetRVCID(v uint32) {
 func (h *Host) ms() uint64 { return uint64(time.Since(h.start).Milliseconds()) }
 
 func (h *Host) pub() Loc {
-	return Loc{Addr: h.Self, PID: h.PID, CID: h.CID, RVCID: h.RVCID, NATType: 3}
+	return Loc{Addr: h.Self, PID: uint64(h.PID), CID: h.CID, RVCID: h.RVCID, NATType: 3}
 }
 func (h *Host) priv() Loc { l := h.pub(); l.NATType = 0; return l }
 
@@ -390,7 +391,7 @@ func (p *Peer) stationMsg(pl []byte) {
 	switch pl[0] {
 	case 1:
 		r, ok := parseConnRequest(pl)
-		if !ok || r.Inverse {
+		if !ok || r.Inverse || r.Public.PID>>32 != 0 || r.Private.PID>>32 != 0 || r.DestPID>>32 != 0 {
 			return
 		}
 		p.req, p.haveReq = r, true

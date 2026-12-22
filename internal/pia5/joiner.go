@@ -19,8 +19,8 @@ type Joiner struct {
 	Conn    net.PacketConn
 	Host    netip.AddrPort // the host's address; with Targets set, the target whose probe reply came first
 	Cipher  *Cipher
-	PID     uint32 // our PID
-	HostPID uint32
+	PID     uint64 // our PID
+	HostPID uint64
 	Self    netip.AddrPort // the address we claim in station locations (the public one)
 	Private netip.AddrPort // the private location's address; zero: Self
 	// CID and RVCID are our station's ids (the station URL nex gave the host carries the same ones). Zero: CID random, RVCID 4.
@@ -28,10 +28,13 @@ type Joiner struct {
 	// Targets, when set, are the host station's addresses (public and private): the joiner probes them and sends its connection
 	// request only after a probe reply, as a console joiner does (capture 12:39:52.268 to .303).
 	Targets []netip.AddrPort
+	// Passive waits for an authenticated probe and pins its source for this connection.
+	Passive bool
 	// OnGame receives each complete game message (called without the joiner's lock); Joined closes once the mesh is up.
 	OnGame func([]byte)
 	Joined chan struct{}
 	// Debug, when set, is told about every message received; OnTraversed about the probe reply that picked Host.
+	OnDatagram  func(size int, decoded bool)
 	Debug       func(proto, port uint8, n int)
 	OnTraversed func(from netip.AddrPort)
 
@@ -108,7 +111,7 @@ func (j *Joiner) init() {
 	copy(j.nonce[:], r[4:])
 	binary.BigEndian.PutUint16(j.nonce[:], uint16(j.RVCID)) // a station's nonce starts with its RVCID (capture: host 0003, joiner 0004)
 	j.ourAck = binary.BigEndian.Uint32(r[8:])
-	j.traversed = len(j.Targets) == 0
+	j.traversed = !j.Passive && len(j.Targets) == 0
 }
 
 // Run drives the handshake and reads until ctx ends.
@@ -148,6 +151,9 @@ func (j *Joiner) Run(ctx context.Context) error {
 			return err
 		}
 		hd, _, msgs, err := j.Cipher.Open(append([]byte(nil), buf[:n]...))
+		if j.OnDatagram != nil {
+			j.OnDatagram(n, err == nil)
+		}
 		if err != nil {
 			continue
 		}
@@ -210,6 +216,18 @@ func (j *Joiner) sendRequest() {
 }
 
 func (j *Joiner) message(from netip.AddrPort, m Message) {
+	if j.Passive {
+		if len(j.Targets) == 0 {
+			if m.Proto != ProtoProbe || m.Port != 1 || len(m.Payload) < 16 || m.Payload[4] != probeRequest {
+				return
+			}
+		} else if from != j.Targets[0] {
+			return
+		}
+		if !j.traversed && m.Proto != ProtoProbe {
+			return
+		}
+	}
 	if j.Debug != nil {
 		j.Debug(m.Proto, m.Port, len(m.Payload))
 	}
@@ -225,7 +243,7 @@ func (j *Joiner) message(from netip.AddrPort, m Message) {
 			j.emitTo(from, Message{Flags: 9, Proto: ProtoProbe, Port: 2, Payload: probePayload(j.RVCID, probeReply, binary.BigEndian.Uint64(m.Payload[8:16]))})
 			// The host's probe shows where its PIA socket really is. The public station URL NEX holds can carry the port of the
 			// console's NEX socket instead (real Wii U 2026-11-11: URL port 5224, PIA probes from 5254), so probe the sender too.
-			if !j.traversed && len(j.Targets) > 0 && !slices.Contains(j.Targets, from) {
+			if !j.traversed && (j.Passive || len(j.Targets) > 0) && !slices.Contains(j.Targets, from) {
 				j.Targets = append(j.Targets, from)
 				j.probe(from)
 			}
