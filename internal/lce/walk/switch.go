@@ -35,6 +35,14 @@ func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
 			delete(h.animals, r.i32())
 		}
 		return b, r.err
+	case 0x34:
+		r := rd{b: b, i: 1, d: Switch}
+		var out []byte
+		switchChunkBlocks(&r, &out)
+		if r.err != nil {
+			return nil, r.err
+		}
+		return out, nil
 	case 0x35:
 		return switchBlockUpdate(b)
 	case 0x33:
@@ -136,9 +144,48 @@ func switchBlockUpdate(b []byte) ([]byte, error) {
 	if x < -512 || x > 511 || z < -512 || z > 511 || y > 255 || b[11] > 15 {
 		return nil, errors.New("Switch block update outside Wii U range")
 	}
-	packed := uint32(x)<<22 | uint32(y)<<14 | uint32(z&1023)<<4 | uint32(b[11])
-	out := binary.BigEndian.AppendUint32([]byte{0x35}, packed)
-	return append(out, b[9], b[10], 0, 0), nil
+	return appendWiiUChange(nil, int(x), int(y), int(z), b[11], binary.BigEndian.Uint16(b[9:])), nil
+}
+
+func appendWiiUChange(dst []byte, x, y, z int, flags byte, state uint16) []byte {
+	packed := uint32(x)<<22 | uint32(y)<<14 | uint32(z&1023)<<4 | uint32(flags)
+	dst = binary.BigEndian.AppendUint32(append(dst, 0x35), packed)
+	return append(binary.BigEndian.AppendUint16(dst, state), 0, 0)
+}
+
+// Walk the same boundaries when parsing and converting. Expand a batch
+// into ordered Wii U changes without carrying state across batches.
+func switchChunkBlocks(r *rd, out *[]byte) {
+	x, z, n := r.i16()*16, r.i16()*16, r.u8()
+	if r.err != nil {
+		return
+	}
+	if out != nil && (x < -512 || x > 496 || z < -512 || z > 496) {
+		r.err = errors.New("Switch chunk update outside Wii U range")
+		return
+	}
+	// Bit 7 omits the per-block data bytes for an all-zero batch.
+	id := -1
+	for i := 0; i < n&0x7f; i++ {
+		xz, flags, y := r.u8(), r.u8(), r.u8()
+		if flags&0x80 != 0 {
+			id = r.u8()
+		}
+		data := 0
+		if n&0x80 == 0 {
+			data = r.u8()
+		}
+		if r.err != nil {
+			return
+		}
+		if id < 0 || flags&0x7f != 0 || data > 15 {
+			r.err = ErrBad
+			return
+		}
+		if out != nil {
+			*out = appendWiiUChange(*out, x+(xz>>4), y, z+(xz&15), 0, uint16(id<<4|data))
+		}
+	}
 }
 
 // WiiUTerrainToSwitch converts a complete Wii U host column or single

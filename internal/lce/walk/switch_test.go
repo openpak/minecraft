@@ -31,11 +31,11 @@ func TestSwitchHostStream(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		q, e := Next(out, WiiU)
-		if e != nil || len(q.Raw) != len(out) {
-			t.Fatalf("id %x %d/%d %v", p.ID, len(q.Raw), len(out), e)
+		converted, tail, e := Walk(out, WiiU)
+		if e != nil || len(tail) != 0 || len(converted) == 0 {
+			t.Fatalf("id %x remaining %d/%d %v", p.ID, len(tail), len(out), e)
 		}
-		if q.ID == 0xd6 {
+		if p.ID == 0xd6 {
 			spawn = true
 		}
 	}
@@ -296,4 +296,66 @@ func TestWiiUBlockChangesCapture(t *testing.T) {
 		t.Fatal("no block changes")
 	}
 	t.Logf("%d changes round-tripped", n)
+}
+
+func TestSwitchChunkChanges(t *testing.T) {
+	b := []byte{0x34, 0xff, 0xf5, 0, 24, 4, 0xe3, 0x80, 11, 8, 3, 0xd3, 0, 11, 2, 0xf3, 0, 11, 5, 0xe2, 0, 11, 4}
+	for i := 1; i < len(b); i++ {
+		if _, err := Next(b[:i], Switch); !errors.Is(err, ErrShort) {
+			t.Fatalf("prefix %d: %v", i, err)
+		}
+	}
+	ps, tail, err := Walk(append(bytes.Clone(b), 0xa5, 2, 0xef, 0xc0, 10, 0, 17), Switch)
+	if err != nil || len(tail) != 0 || len(ps) != 2 || ps[1].ID != 0xa5 {
+		t.Fatalf("lost next packet: %v", err)
+	}
+	host := new(SwitchHost)
+	out, err := host.Convert(ps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, tail, err := Walk(out, WiiU)
+	if err != nil || len(tail) != 0 || len(changes) != 4 {
+		t.Fatalf("changes: %v", err)
+	}
+	for i, want := range [][3]int{{-162, 387, 0x83}, {-163, 387, 0x82}, {-161, 387, 0x85}, {-162, 386, 0x84}} {
+		raw, err := WiiUTerrainToSwitch(changes[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos := binary.BigEndian.Uint64(raw[1:])
+		if int64(pos)>>38 != int64(want[0]) || pos>>26&4095 != 11 || int64(pos<<38)>>38 != int64(want[1]) || int(binary.BigEndian.Uint16(raw[9:])) != want[2] {
+			t.Fatalf("change %d: %x", i, raw)
+		}
+	}
+	b[2] = 0xdf
+	if _, err := host.Convert(Packet{ID: 0x34, Raw: b}); err == nil {
+		t.Fatal("wrapped X")
+	}
+	b[7] = 0
+	if _, err := Next(b, Switch); !errors.Is(err, ErrBad) {
+		t.Fatal("reused absent ID")
+	}
+}
+
+func TestSwitchChunkChangesWithoutData(t *testing.T) {
+	b := []byte{0x34, 0xff, 0xf5, 0, 25, 0x83, 0xb5, 0x80, 62, 79, 0xa5, 0x80, 62, 8, 0xb6, 0, 62}
+	for i := 1; i < len(b); i++ {
+		if _, err := Next(b[:i], Switch); !errors.Is(err, ErrShort) {
+			t.Fatalf("prefix %d: %v", i, err)
+		}
+	}
+	ps, tail, err := Walk(append(bytes.Clone(b), 0x23, 0x4f, 0xbf), Switch)
+	if err != nil || len(tail) != 0 || len(ps) != 2 || ps[1].ID != 0x23 {
+		t.Fatalf("lost next packet: %v", err)
+	}
+	out, err := new(SwitchHost).Convert(ps[0])
+	if err != nil || len(out) != 27 {
+		t.Fatalf("bad expansion: %d bytes %v", len(out), err)
+	}
+	for i, state := range []uint16{79 << 4, 8 << 4, 8 << 4} {
+		if raw := out[9*i:]; raw[0] != 0x35 || binary.BigEndian.Uint16(raw[5:]) != state {
+			t.Fatalf("wrong state in change %d", i)
+		}
+	}
 }

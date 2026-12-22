@@ -256,3 +256,24 @@ primary ID above 255. With `MC_CAPTURE_DIR` set, run
 `go test -v ./internal/lce/walk -run TestWiiUBlockChangesCapture` to
 check channel 1 changes against a byte-for-byte round trip. This checks
 encoding only. A live Switch guest still needs a Wii U host adapter.
+
+### Switch multi-block changes
+
+Switch Edition 1.0.17 packet 34 starts with two signed big-endian
+16-bit chunk coordinates (X, Z). The next byte has a seven-bit count.
+When its high bit is set, all block data values are zero and the data
+bytes are absent. Each entry starts with X and Z in the high and low
+nibbles, a control byte, then Y. Control bit 7 supplies a new block ID
+byte. Otherwise reuse the preceding ID within this packet. A data byte
+follows the optional ID when the batch carries data.
+
+The relay expands the entries in order into nine-byte Wii U packet 35
+changes. It rejects missing initial IDs, unknown control bits, data
+outside the nibble range and positions outside the Wii U world format.
+One Switch packet can therefore yield multiple Wii U packets.
+
+Regression cases include the 23-byte four-change batch with data and
+the 17-byte three-change batch without data. Live Switch tests with a
+simulated guest exercised both forms as water spread through a channel
+in sand. The test checks stream continuity. Verify visible changes in
+both games separately.

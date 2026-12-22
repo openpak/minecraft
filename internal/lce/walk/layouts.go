@@ -274,6 +274,10 @@ func blockRegion(r *rd) {
 }
 
 func chunkBlocks(r *rd) {
+	if r.d == Switch {
+		switchChunkBlocks(r, nil)
+		return
+	}
 	n := int(r.u32() >> 20 & 0xff)
 	for k := 0; k < n && r.err == nil; k++ {
 		b := r.u8()
