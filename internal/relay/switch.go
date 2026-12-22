@@ -68,7 +68,7 @@ func (s SwitchGuest) Run(ctx context.Context) error {
 	if s.URL == "" || s.Key == "" || s.Gathering == 0 || s.HostAccount == "" || s.GuestAccount == "" || s.HostAccount == s.GuestAccount || !s.Public.Is4() || s.Public.IsUnspecified() {
 		return errors.New("missing or invalid Switch guest configuration")
 	}
-	for p := uint16(3658); p <= 3667; p++ {
+	for p := uint16(22970); p <= 22979; p++ {
 		conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: int(p)})
 		if err != nil {
 			continue

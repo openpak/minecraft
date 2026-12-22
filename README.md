@@ -91,7 +91,7 @@ guest core account IDs in `MINECRAFT_TEST_HOST` and `MINECRAFT_TEST_GUEST`.
 Both accounts need linked Switch identities. The host should be alone in
 an open survival world and the guest signed out of Switch Edition.
 
-The command binds a free UDP port in 3658–3667 on the machine advertised by
+The command binds a free UDP port in 22970–22979 on the machine advertised by
 `MINECRAFT_SERVICE_STATION` (IPv4 address and port). It requests a guest
 seat, waits for an authenticated host probe, and reports packet counts and
 message sizes. It releases the seat on exit. The test stops at the station
