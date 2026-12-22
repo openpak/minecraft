@@ -48,7 +48,7 @@ func SwitchHostPacket(p Packet, ids *UIDMap) ([]byte, error) {
 		}
 		out := Translate(p, Switch, WiiU, ids)
 		n := len(out) - 46
-		out = append(out[:n+24], out[n+30:]...)
+		out = append(out[:n+25], out[n+31:]...)
 		return append(out, 0, 0, 0, 63), nil
 	}
 	return Translate(p, Switch, WiiU, ids), nil

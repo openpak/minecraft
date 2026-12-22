@@ -172,7 +172,10 @@ login, received D6 spawn and channel 2 chunks. The recorded channel 1
 sample walked as 182 packets with no remaining bytes. The Switch host
 login tail was 46 bytes. AddEntity, AddMob and TeleportEntity used 32-bit coordinates.
 The Wii U conversion handles only positions that fit the signed shorts.
-The survival login field mapping still needs console verification.
+In the recorded survival login, removing bytes 25 through 30 of the
+46-byte tail and appending the Wii U sea level (63 as a big-endian
+integer) matches the 44-byte Wii U tail. Other world sizes and modes
+still need independent verification.
 
 A full-width 33 column carried variable height, zlib, then run-length
 encoding. At height 84 the expanded data had 54,016 bytes, comprising

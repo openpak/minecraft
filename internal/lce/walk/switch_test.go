@@ -43,6 +43,10 @@ func TestSwitchLogin(t *testing.T) {
 	raw := make([]byte, 162)
 	raw[0] = 1
 	raw[6] = 10
+	// World settings from the two survival login captures, relative to the second UID.
+	tail := raw[len(raw)-46:]
+	tail[5], tail[10], tail[20], tail[23] = 1, 1, 1, 24
+	tail[26], tail[30], tail[34], tail[35] = 192, 6, 128, 1
 	p, err := Next(raw, Switch)
 	if err != nil || len(p.Raw) != len(raw) {
 		t.Fatal(err)
@@ -56,6 +60,12 @@ func TestSwitchLogin(t *testing.T) {
 	q, err := Next(out, WiiU)
 	if err != nil || len(q.Raw) != len(out) || len(q.UIDs) != 2 || q.Raw[q.UIDs[0]] != 1 {
 		t.Fatal("invalid converted login")
+	}
+	want := make([]byte, 44)
+	want[5], want[10], want[20], want[23] = 1, 1, 1, 24
+	want[28], want[29], want[43] = 128, 1, 63
+	if !bytes.Equal(out[q.UIDs[1]+20:], want) {
+		t.Fatal("survival settings differ from Wii U login")
 	}
 }
 
