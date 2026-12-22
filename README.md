@@ -77,3 +77,7 @@ gatherings. Set `MINECRAFT_NEX_URL` (Wii U port 22742) and
 reads each listener once. The returned platform and gathering together
 identify a world. Visibility is observational only. See
 [the measured layouts](docs/session-mapping.md#native-survival-worlds).
+
+On Switch rows, `mapped` reports whether the native metadata can be read
+as a directory game. A loading world or stale player count can read false.
+No account IDs, player names or application buffers are printed.

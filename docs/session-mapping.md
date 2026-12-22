@@ -139,3 +139,18 @@ the observed native toggle. Keep native inspection separate from that
 convention until the admission checks and existing advertisements can
 migrate together. Never forward a native buffer directly to the other
 edition. No Switch gameplay handshake or packet translation is established.
+
+### Switch Edition player records
+
+A second 1.0.17 client found the test host through its Join tab, entered
+the world, left, rejoined, and left again. For the same gathering the
+listener's participant count and byte 346 both went 1, 2, 1, 2, 1. The
+first 16 bytes at offsets 2 and 39 held the same ASCII host name. The
+second player's name appeared at 76 and disappeared when the player left.
+Byte 347 was zero during loading and one in the world.
+
+`SwitchWorld.Game` only maps the measured 8-slot, policy 95 layout with
+matching host copies, a populated world and consistent occupancy. It
+rejects restricted sessions and treats full or closed games as closed.
+The account is supplied by the listener. The display name is untrusted.
+The observation command prints only the mapping result, never the names.

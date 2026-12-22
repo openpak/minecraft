@@ -2,6 +2,7 @@ package directory
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -61,5 +62,55 @@ func TestNativeVisibility(t *testing.T) {
 				t.Fatal("bad layout accepted")
 			}
 		}
+	}
+}
+
+func TestSwitchSurvivalWorld(t *testing.T) {
+	b := make([]byte, 356)
+	copy(b, []byte{0x80, 7})
+	for _, i := range []int{2, 39} {
+		copy(b[i:], "0123456789ABCDEF")
+	}
+	b[336], b[346], b[347] = 0x89, 1, 1
+	w := SwitchWorld{Gathering: 42, Account: "account", Open: true, Policy: 95, Max: 8, Players: 1, Version: "00110000"}
+	read := func() (Game, bool) { w.Buffer = hex.EncodeToString(b); return w.Game() }
+	for _, n := range []int{1, 2, 1, 2} {
+		b[346], w.Players = byte(n), n
+		g, ok := read()
+		if !ok || g.ID != "switch:42" || g.HostAcct != "account" || g.Settings.HostName != "0123456789ABCDEF" || g.Settings.Visibility != Friends || g.Players != n || g.State != Open {
+			t.Fatalf("bad snapshot %+v", g)
+		}
+	}
+	b[336] = 0x8d
+	w.Open = false
+	if g, ok := read(); !ok || g.State != Closed || g.Settings.Visibility != FriendsOfFriend {
+		t.Fatal(g)
+	}
+	w.Open = true
+	for _, i := range []int{0, 39, 336, 346, 347} {
+		original := b[i]
+		b[i] = 0
+		if _, ok := read(); ok {
+			t.Errorf("accepted invalid field at %d", i)
+		}
+		b[i] = original
+	}
+	b[346], w.Players = 8, 8
+	if g, ok := read(); !ok || g.State != Closed {
+		t.Fatal("full world must be closed")
+	}
+	w.Players = 7
+	if _, ok := read(); ok {
+		t.Fatal("stale count")
+	}
+	w.Players = 8
+	w.Restricted = true
+	if _, ok := read(); ok {
+		t.Fatal("restricted world")
+	}
+	w.Restricted = false
+	w.Policy = 0
+	if _, ok := read(); ok {
+		t.Fatal("unknown policy")
 	}
 }

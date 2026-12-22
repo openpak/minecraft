@@ -76,3 +76,34 @@ func NativeVisibility(platform Platform, version string, b []byte) string {
 		return "unknown"
 	}
 }
+
+// Game decodes a stable Switch survival listing for comparison. The service
+// account comes from the authenticated listener, never from a display name.
+// A client can update its buffer after the participant list changes.
+func (w SwitchWorld) Game() (Game, bool) {
+	buf, err := hex.DecodeString(w.Buffer)
+	if err != nil || w.Gathering == 0 || w.Account == "" || w.Restricted || w.Policy != 95 || w.Max != 8 || w.Players < 1 || w.Players > int(w.Max) {
+		return Game{}, false
+	}
+	vis := NativeVisibility("switch", w.Version, buf)
+	if vis == "unknown" || buf[347] != 1 || int(buf[346]) != w.Players {
+		return Game{}, false
+	}
+	host := cstr(buf[2:18])
+	if host == "" || host != cstr(buf[39:55]) {
+		return Game{}, false
+	}
+	for _, r := range host {
+		if r < 0x20 || r > 0x7e {
+			return Game{}, false
+		}
+	}
+	ref := fmt.Sprint(w.Gathering)
+	g := Game{ID: "switch:" + ref, Platform: "switch", Ref: ref, HostAcct: w.Account,
+		Settings: Settings{HostName: host, Visibility: vis},
+		Players:  w.Players, MaxPlayers: int(w.Max), State: Closed}
+	if w.Open && w.Players < int(w.Max) {
+		g.State = Open
+	}
+	return g, true
+}

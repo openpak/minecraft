@@ -47,9 +47,10 @@ func switchWorlds() error {
 	}
 	for _, w := range worlds {
 		buf, _ := hex.DecodeString(w.Buffer)
+		_, mapped := w.Game()
 		_, _, matches := (directory.WiiUCodec{}).Settings(buf)
 		if err := out.Encode(map[string]any{
-			"platform": "switch", "visibility": directory.NativeVisibility("switch", w.Version, buf),
+			"platform": "switch", "mapped": mapped, "visibility": directory.NativeVisibility("switch", w.Version, buf),
 			"gathering": w.Gathering, "players": w.Players, "max_participants": w.Max,
 			"open": w.Open, "restricted": w.Restricted, "policy": w.Policy,
 			"title_version": w.Version, "buffer_bytes": len(buf), "wiiu_length_and_version": matches,
