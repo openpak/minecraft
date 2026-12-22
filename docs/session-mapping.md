@@ -223,3 +223,11 @@ Use one SwitchHost per world. Field values use the serializer selected
 by the type byte. A value can contain FF, so the metadata terminator is
 recognized only at a field boundary. Packet length alone cannot confirm
 that the receiving game expects a particular type at a given index.
+
+For paired sessions, a packet parsing error includes the last twelve
+complete packets on that channel as hexadecimal ID and decimal size in
+bytes, in order. Channel 0 is the Wii U guest stream. Channels 1 and 2
+are Switch host streams. The fragment size refers to the current input
+and the remaining size includes any unconsumed bytes retained from an
+earlier fragment. The history excludes payloads. An unknown ID can also
+indicate an earlier packet was read at the wrong length.

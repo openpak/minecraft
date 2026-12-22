@@ -95,6 +95,32 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 	}, nil
 }
 
+// Keep packet boundaries only. Never retain player data in diagnostics.
+type packetHistory struct {
+	entries [12]struct {
+		id   byte
+		size int
+	}
+	next int
+}
+
+func (h *packetHistory) record(p walk.Packet) {
+	e := &h.entries[h.next]
+	e.id, e.size = p.ID, len(p.Raw)
+	h.next = (h.next + 1) % len(h.entries)
+}
+
+func (h *packetHistory) String() string {
+	var parts []string
+	for i := range h.entries {
+		e := h.entries[(h.next+i)%len(h.entries)]
+		if e.size != 0 {
+			parts = append(parts, fmt.Sprintf("%02x/%d", e.id, e.size))
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
 type switchSession struct {
 	host, pid                       uint32
 	hello                           []byte
@@ -103,6 +129,7 @@ type switchSession struct {
 	hostUID, guestUID               [20]byte
 	world                           walk.SwitchHost
 	buffers                         [3][]byte
+	history                         [3]packetHistory
 	station                         *pia5.Joiner
 	greeted, prelogin, login, spawn bool
 	positionAck                     bool
@@ -217,8 +244,11 @@ func (s *switchSession) read(ch int, b []byte, d walk.Dialect) ([]walk.Packet, e
 	}
 	pk, rest, err := walk.Walk(append(s.buffers[ch], b...), d)
 	s.buffers[ch] = rest
+	for _, p := range pk {
+		s.history[ch].record(p)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("channel %d: %w", ch, err)
+		return nil, fmt.Errorf("channel %d: %w (previous=%s fragment=%d remaining=%d)", ch, err, &s.history[ch], len(b), len(rest))
 	}
 	return pk, nil
 }
