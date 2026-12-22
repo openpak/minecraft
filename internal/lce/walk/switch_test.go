@@ -191,3 +191,43 @@ func TestSwitchMetadata(t *testing.T) {
 		t.Fatal("mapped a field to the terminator")
 	}
 }
+
+func TestSwitchBlockUpdate(t *testing.T) {
+	var host SwitchHost
+	for _, tc := range []struct {
+		x, y, z int64
+		state   uint16
+		packed  uint32
+	}{
+		{-98, 69, 388, 0x6a9, 0xe7915840},
+		{-85, 66, 192, 0x6a2, 0xead08c00},
+		{-512, 0, -512, 0, 0x80002000},
+		{511, 255, 511, 0xffff, 0x7fffdff0},
+	} {
+		pos := uint64(tc.x)<<38 | uint64(tc.y)<<26 | uint64(tc.z)&0x3ffffff
+		raw := binary.BigEndian.AppendUint64([]byte{0x35}, pos)
+		raw = binary.BigEndian.AppendUint16(raw, tc.state)
+		raw = append(raw, 0, 0, 0x90, 0xf8, 1, 2)
+		ps, rest, err := Walk(raw, Switch)
+		if err != nil || len(rest) != 0 || len(ps) != 2 || ps[1].ID != 0 {
+			t.Fatalf("update lost alignment: %v", err)
+		}
+		out, err := host.Convert(ps[0])
+		want := binary.BigEndian.AppendUint32([]byte{0x35}, tc.packed)
+		want = binary.BigEndian.AppendUint16(want, tc.state)
+		want = append(want, 0, 0)
+		if err != nil || !bytes.Equal(out, want) {
+			t.Fatalf("got %x want %x err %v", out, want, err)
+		}
+		q, err := Next(out, WiiU)
+		if err != nil || len(q.Raw) != len(out) {
+			t.Fatal("invalid Wii U update")
+		}
+	}
+	for _, pos := range []uint64{512 << 38, 256 << 26, 512, 0x3fffdff} {
+		b := binary.BigEndian.AppendUint64([]byte{0x35}, pos)
+		if _, err := switchBlockUpdate(append(b, 0, 0, 0)); err == nil {
+			t.Fatal("wrapped position")
+		}
+	}
+}

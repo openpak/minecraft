@@ -231,3 +231,15 @@ are Switch host streams. The fragment size refers to the current input
 and the remaining size includes any unconsumed bytes retained from an
 earlier fragment. The history excludes payloads. An unknown ID can also
 indicate an earlier packet was read at the wrong length.
+
+### Single-block changes
+
+Switch Edition sends 12 bytes for packet 35. The eight-byte position
+uses 26 bits for X, 12 for Y and 26 for Z. A two-byte state and a final
+byte follow. Wii U uses nine bytes, packing signed X, Y, signed Z and
+the low flags into 10, 8, 10 and 4 bits, followed by the primary state
+and an empty secondary state. The converter rejects positions and flags
+outside those widths. Both captured Wii U vine updates agree with the
+block locations in the original columns. Observed Switch air, water and
+dirt updates had a zero final byte. Nonzero flags and secondary layers
+still need in-game verification.

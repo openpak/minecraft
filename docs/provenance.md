@@ -111,7 +111,7 @@ real Wii U join (Quay or hardware) and is the open item of card #162.
 
 - U1 Block ids above 174 and what the console draws for them; they are sent as air.
 - U2 Tile modes 7 and 9 remain unsupported. Mode 15 is read only for an empty second layer. The encoder never writes these modes.
-- U3 The console's single block change packet (the capture has packet 0x35 but its layout was not checked): Java block changes re-send the whole column.
+- U3 The paired Switch relay converts the observed 0x35 block changes. The Java bridge still re-sends whole columns.
 - U4 Host-to-joiner teleport, entity spawn, entity move (A3/A4/A5/1C) and player list packets: no other players, mobs or items are shown.
 - U5 Chat in either direction.
 - U6 What the 18,521-byte sync packet contains besides the spawn position; it is replayed as captured.

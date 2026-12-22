@@ -51,18 +51,24 @@ var layouts = map[byte]func(*rd){
 			r.skip(6 + 2 + 1)
 		}
 	}, // TeleportEntity
-	0x23: func(r *rd) { r.varint(); r.skip(1) },                                  // RotateHead
-	0x26: func(r *rd) { r.skip(9) },                                              // EntityEvent: int, byte, int
-	0x27: func(r *rd) { r.skip(8) },                                              // SetEntityLink
-	0x28: func(r *rd) { r.varint(); r.skip(4); r.meta() },                        // SetEntityData 0221d5c0
-	0x29: func(r *rd) { r.varint(); r.skip(2); r.varint(); r.skip(1) },           // UpdateMobEffect
-	0x2A: func(r *rd) { r.varint(); r.skip(1) },                                  // RemoveMobEffect
-	0x2B: func(r *rd) { r.skip(4); r.varint(); r.varint() },                      // SetExperience
-	0x2C: updateAttributes,                                                       // UpdateAttributes 0222c1d0
-	0x32: func(r *rd) { r.skip(4) },                                              // ChunkVisibility
-	0x33: blockRegion,                                                            // BlockRegionUpdate 02189018
-	0x34: chunkBlocks,                                                            // ChunkBlocksUpdate 021d34fc
-	0x35: func(r *rd) { r.skip(8) },                                              // BlockUpdate 021df548: int, short, short
+	0x23: func(r *rd) { r.varint(); r.skip(1) },                        // RotateHead
+	0x26: func(r *rd) { r.skip(9) },                                    // EntityEvent: int, byte, int
+	0x27: func(r *rd) { r.skip(8) },                                    // SetEntityLink
+	0x28: func(r *rd) { r.varint(); r.skip(4); r.meta() },              // SetEntityData 0221d5c0
+	0x29: func(r *rd) { r.varint(); r.skip(2); r.varint(); r.skip(1) }, // UpdateMobEffect
+	0x2A: func(r *rd) { r.varint(); r.skip(1) },                        // RemoveMobEffect
+	0x2B: func(r *rd) { r.skip(4); r.varint(); r.varint() },            // SetExperience
+	0x2C: updateAttributes,                                             // UpdateAttributes 0222c1d0
+	0x32: func(r *rd) { r.skip(4) },                                    // ChunkVisibility
+	0x33: blockRegion,                                                  // BlockRegionUpdate 02189018
+	0x34: chunkBlocks,                                                  // ChunkBlocksUpdate 021d34fc
+	0x35: func(r *rd) {
+		if r.d == Switch {
+			r.skip(11)
+		} else {
+			r.skip(8)
+		}
+	}, // BlockUpdate
 	0x36: func(r *rd) { r.skip(8 + 2 + 2) },                                      // BlockEvent: block pos, ubyte, ubyte, short
 	0x37: func(r *rd) { r.skip(4 + 8 + 1) },                                      // BlockDestruction
 	0x3C: explode,                                                                // Explode 021d9674

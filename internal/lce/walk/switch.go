@@ -35,6 +35,8 @@ func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
 			delete(h.animals, r.i32())
 		}
 		return b, r.err
+	case 0x35:
+		return switchBlockUpdate(b)
 	case 0x33:
 		return lcechunk.SwitchToWiiU(b)
 	case 0x17, 0x18, 0x22:
@@ -123,4 +125,18 @@ func switchMetadata(b []byte, start int, animal bool) ([]byte, error) {
 		out[at] = byte(index)
 	}
 	return nil, r.err
+}
+
+// Switch sends a standard 26/12/26 BlockPos followed by the primary
+// state and a flag byte. Wii U packs X/Y/Z/flags into 10/8/10/4 bits
+// and adds a secondary block state. Never wrap out-of-range positions.
+func switchBlockUpdate(b []byte) ([]byte, error) {
+	pos := binary.BigEndian.Uint64(b[1:])
+	x, y, z := int64(pos)>>38, int64(pos>>26&0xfff), int64(pos<<38)>>38
+	if x < -512 || x > 511 || z < -512 || z > 511 || y > 255 || b[11] > 15 {
+		return nil, errors.New("Switch block update outside Wii U range")
+	}
+	packed := uint32(x)<<22 | uint32(y)<<14 | uint32(z&1023)<<4 | uint32(b[11])
+	out := binary.BigEndian.AppendUint32([]byte{0x35}, packed)
+	return append(out, b[9], b[10], 0, 0), nil
 }
