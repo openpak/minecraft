@@ -45,7 +45,12 @@ func (s SwitchGuest) request(ctx context.Context, method string, body []byte) (s
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Key)
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// Admission makes three identity requests sequentially, each with a 5s deadline.
+	timeout := 16 * time.Second
+	if method == http.MethodDelete {
+		timeout = 5 * time.Second
+	}
+	client := http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return a, errors.New("Switch listener unavailable")

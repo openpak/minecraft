@@ -277,7 +277,7 @@ func (j *Joiner) message(from netip.AddrPort, m Message) {
 				j.emit(j.station(resp))
 			}
 		case len(p) >= 255 && p[0] == 2: // the host's response
-			j.emit(j.station(stationAck(binary.BigEndian.Uint32(p[251:]))))
+			j.emit(j.station(stationAck(binary.BigEndian.Uint32(p[len(p)-4:]))))
 			if !j.connected {
 				join := append([]byte{1, 0xfd, 0, 0}, j.Self.Addr().AsSlice()...)
 				join = binary.BigEndian.AppendUint16(join, j.Self.Port())

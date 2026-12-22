@@ -23,7 +23,9 @@ type Client struct {
 	Name    string
 	PID     uint32
 	HostPID uint32
-	Log     *slog.Logger
+	// SwitchPID selects the Nintendo Switch Edition guest protocol when nonzero.
+	SwitchPID uint64
+	Log       *slog.Logger
 	// NoSession is the PS3 leg: its transport has no FE/FF session hello and no channel-3 tick, so Start sends the E8 pre-login at once
 	// (the PS3 joiner's 32-byte hello is the transport's) and the tick loop only sends the keep-alive and position.
 	NoSession bool
@@ -59,6 +61,9 @@ func (c *Client) uid16() []byte {
 // Hello is the FE session hello (template hello_fe.bin: the capture's, its name cleared): 20-byte id at 5, the NUL-terminated
 // ASCII name at 85 (the host reads up to 24 bytes; the capture has stack bytes after the NUL, kept), the host's PID at 237 and 253.
 func (c *Client) Hello() []byte {
+	if c.SwitchPID != 0 {
+		return SwitchHello(c.SwitchPID, c.Name)
+	}
 	fe := tmpl("hello_fe.bin")
 	copy(fe[5:21], c.uid16())
 	n := copy(fe[85:108], c.Name)
@@ -70,11 +75,17 @@ func (c *Client) Hello() []byte {
 
 // PreLogin is E8: the net version and the player name.
 func (c *Client) PreLogin() []byte {
+	if c.SwitchPID != 0 {
+		return SwitchPreLogin(c.Name)
+	}
 	return append([]byte{0xE8, NetVersion >> 8, NetVersion & 0xff}, utf16be(c.Name)...)
 }
 
 // LoginPacket is 01: client version 316, the name, then the capture's remaining fields with both PlayerUIDs ours.
 func (c *Client) LoginPacket() []byte {
+	if c.SwitchPID != 0 {
+		return SwitchLogin(c.SwitchPID, c.Name)
+	}
 	b := append([]byte{0x01, 0, 0, 1, 0x3c}, utf16be(c.Name)...)
 	b = append(b, tmpl("login_client.bin")...)
 	p, err := walk.Next(b, walk.WiiU)
@@ -170,10 +181,16 @@ func (c *Client) OnGame(msg []byte) {
 	switch {
 	case len(msg) > 0 && msg[0] == 0xFF:
 		c.mu.Lock()
-		c.stats.HostHello = true
-		if len(msg) >= 57 {
+		if c.SwitchPID != 0 {
+			if len(msg) != 1793 || c.stats.HostHello {
+				c.mu.Unlock()
+				return
+			}
+			c.stats.HostName = ascii(msg[41:57])
+		} else if len(msg) >= 57 {
 			c.stats.HostName = ascii(msg[33:57])
 		}
+		c.stats.HostHello = true
 		c.mu.Unlock()
 		c.log().Info("host hello", "host", c.Stats().HostName)
 		c.packets(c.PreLogin())
@@ -194,7 +211,11 @@ func (c *Client) channel1(b []byte) {
 		c.mu.Unlock()
 		return
 	}
-	pkts, rest, err := walk.Walk(append(c.ch1, b...), walk.WiiU)
+	d := walk.WiiU
+	if c.SwitchPID != 0 {
+		d = walk.Switch
+	}
+	pkts, rest, err := walk.Walk(append(c.ch1, b...), d)
 	c.ch1 = append([]byte(nil), rest...)
 	if err != nil && !errors.Is(err, walk.ErrShort) {
 		c.walkErr = err
@@ -208,6 +229,9 @@ func (c *Client) channel1(b []byte) {
 		case 0x00: // keep-alive, int token
 			if len(r) >= 5 {
 				c.keepalive = binary.BigEndian.Uint32(r[1:])
+				if c.SwitchPID != 0 {
+					out = append(out, keepAlive(c.keepalive))
+				}
 			}
 		case 0x02: // pre-login reply: log in
 			if !c.stats.PreLogin {

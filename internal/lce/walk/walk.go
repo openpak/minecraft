@@ -21,9 +21,14 @@ const (
 	// PS3 is Minecraft: PlayStation 3 Edition NPEB01899 01.84. Binary-derived only: its read() sequences were compared with
 	// the Wii U ones (docs/provenance.md W10); no PS3 game stream has been captured.
 	PS3
+	// Switch is Nintendo Switch Edition 1.0.17.
+	Switch
 )
 
 func (d Dialect) String() string {
+	if d == Switch {
+		return "switch"
+	}
 	if d == PS3 {
 		return "ps3"
 	}
@@ -33,6 +38,9 @@ func (d Dialect) String() string {
 // NetVersion is the short each build writes first in E8 and 02 and its host requires exactly (Wii U handlePreLogin
 // 0x03307d80, PS3 0xbc1778).
 func (d Dialect) NetVersion() uint16 {
+	if d == Switch {
+		return 0x0780
+	}
 	if d == PS3 {
 		return 0x0884
 	}
@@ -42,6 +50,9 @@ func (d Dialect) NetVersion() uint16 {
 // UIDLen is the PlayerUID size: DataInputStream::readPlayerUID reads 20 raw bytes on Wii U (0x0220c518), 28 on PS3 (stream
 // slot 0x58, copied as seven words in ScoreboardPacket::RemovePlayerStatsData read 0x5828b8).
 func (d Dialect) UIDLen() int {
+	if d == Switch {
+		return 32
+	}
 	if d == PS3 {
 		return 28
 	}

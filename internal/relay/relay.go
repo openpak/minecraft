@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -96,9 +97,18 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 	if s.Game != "" && (r.Bridge == nil || s.JoinerPID == 0) {
 		return 0, fmt.Errorf("bridged leg %s: no bridge configured or no joiner_pid", s.Game)
 	}
+	if strings.HasPrefix(s.Game, "switch:") {
+		if _, err := trialID(s.Game, s.JoinerPID); err != nil {
+			return 0, err
+		}
+	}
 	r.mu.Lock()
 	for _, l := range r.legs {
 		if l.spec.Gathering == s.Gathering && l.spec.HostPID == s.HostPID && string(l.key) == string(key) {
+			if s.Game != l.spec.Game {
+				r.mu.Unlock()
+				return 0, fmt.Errorf("relay game changed")
+			}
 			if s.Game != "" && s.JoinerPID != 0 {
 				if l.joiners == nil {
 					l.joiners = map[uint32]bool{}
@@ -243,7 +253,21 @@ func (r *Relay) legFor(b []byte, from netip.AddrPort) *leg {
 		r.unmatched = map[netip.AddrPort]time.Time{}
 	}
 	for _, l := range r.legs {
-		if _, _, _, err := l.cipher.Open(b); err == nil {
+		if _, _, msgs, err := l.cipher.Open(b); err == nil {
+			// Late game and keepalive traffic must not recreate a dropped
+			// bridge peer. A new endpoint starts with traversal or station setup.
+			if l.spec.Game != "" {
+				setup := false
+				for _, m := range msgs {
+					if m.Proto == pia5.ProtoProbe || (m.Proto == pia5.ProtoStation && len(m.Payload) >= 91 && m.Payload[0] == 1) {
+						setup = true
+						break
+					}
+				}
+				if !setup {
+					return nil
+				}
+			}
 			r.peers[from] = l
 			slog.Info("console connected", "leg", l.id, "peer", from.String())
 			if r.Store != nil {

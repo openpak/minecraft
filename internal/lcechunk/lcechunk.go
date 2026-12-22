@@ -65,8 +65,15 @@ func Pack(c *Column) []byte {
 }
 
 func unrle(z []byte) ([]byte, error) {
+	return unrleLimit(z, 1<<22)
+}
+
+func unrleLimit(z []byte, limit int) ([]byte, error) {
 	out := make([]byte, 0, len(z)*2)
 	for i := 0; i < len(z); {
+		if len(out) >= limit {
+			return nil, errors.New("lcechunk: expanded column too large")
+		}
 		c := z[i]
 		i++
 		if c != 0xFF {
@@ -77,6 +84,9 @@ func unrle(z []byte) ([]byte, error) {
 			return nil, errors.New("lcechunk: run-length escape at end")
 		}
 		n := int(z[i]) + 1
+		if n > limit-len(out) {
+			return nil, errors.New("lcechunk: expanded column too large")
+		}
 		i++
 		if n <= 3 {
 			for ; n > 0; n-- {

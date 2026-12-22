@@ -91,7 +91,7 @@ func (m *UIDMap) Map(id []byte, from, to Dialect) []byte {
 		if p, ok := m.w2p[string(id)]; ok {
 			return p
 		}
-		p := append(bytes.Clone(id), make([]byte, 8)...)
+		p := append(bytes.Clone(id), make([]byte, to.UIDLen()-20)...)
 		m.pair(id, p)
 		return p
 	}
@@ -99,7 +99,7 @@ func (m *UIDMap) Map(id []byte, from, to Dialect) []byte {
 		return w
 	}
 	var w []byte
-	if bytes.Equal(id[20:], make([]byte, 8)) {
+	if bytes.Equal(id[20:], make([]byte, from.UIDLen()-20)) {
 		w = bytes.Clone(id[:20])
 	} else {
 		h := sha1.Sum(id)

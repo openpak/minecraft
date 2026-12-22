@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,6 +76,11 @@ func serve() error {
 	if dir != nil && os.Getenv("MINECRAFT_BRIDGE_OFF") != "1" {
 		if m := newBridge(public, dir, wiiu); m != nil { // not rl.Bridge = newBridge(...): a nil *Manager in the interface is not nil
 			rl.Bridge = m
+		}
+		hello, err := os.ReadFile(filepath.Join(env("MINECRAFT_LCE_TMPL_DIR", "/data/lce/tmpl"), "hello_ff.bin"))
+		if err == nil && len(hello) == 641 && hello[0] == 0xff {
+			rl.Bridge = &relay.SwitchRouter{Other: rl.Bridge, Context: ctx, Hello: hello, Resolve: wiiu.ResolvePID,
+				Guest: relay.SwitchGuest{URL: env("MINECRAFT_SWITCH_NEX_URL", "http://127.0.0.1:22312"), Key: wiiu.NexKey, Public: public.Addr(), Bind: conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr()}}
 		}
 	}
 	go func() {

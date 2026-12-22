@@ -101,3 +101,25 @@ It releases the seat on exit. The test stops at the station
 mesh or after 25 seconds. Mesh admission alone does not verify game login,
 chunk delivery or Wii U interoperability. The command never advertises a
 Switch world to other platforms.
+
+### Paired Wii U test
+
+Use disposable worlds and dedicated friend accounts only. With the settings
+above, `minecraft joinswitch -gathering ID -chunks 8` attempts login as
+BridgeTest and requires a spawn position and eight converted columns that
+the Wii U decoder can read. The guest can leave player data in the world.
+
+For a real Wii U guest, start `minecraft pairswitch -gathering ID` with
+the same two core accounts. It uses both native listeners, the Switch
+inspection credential, the Wii U resolver and the account core presence
+settings from `serve`. Both accounts need identities on both platforms.
+The command temporarily publishes friend presence under the Switch host's
+Wii U account. Other friends can see it. Only the paired guest can use
+this route. Interrupt normally to withdraw it, or let it expire after
+80 seconds. A hard kill may require deleting the bridged gathering.
+
+The relay uses `MINECRAFT_SWITCH_NEX_URL` (default loopback TCP 22312),
+`MINECRAFT_INTERNAL_KEY`, the configured relay interface and the existing
+641-byte Wii U response template. The normal directory does not publish
+Switch worlds. The paired route is experimental. See
+[session mapping](docs/session-mapping.md#switch-edition-game-transport).

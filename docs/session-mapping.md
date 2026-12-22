@@ -138,7 +138,7 @@ The older bridge convention in section 2 uses 8d/8f. It does not describe
 the observed native toggle. Keep native inspection separate from that
 convention until the admission checks and existing advertisements can
 migrate together. Never forward a native buffer directly to the other
-edition. No Switch gameplay handshake or packet translation is established.
+edition. See the later transport verification below.
 
 ### Switch Edition player records
 
@@ -154,3 +154,35 @@ matching host copies, a populated world and consistent occupancy. It
 rejects restricted sessions and treats full or closed games as closed.
 The account is supplied by the listener. The display name is untrusted.
 The observation command prints only the mapping result, never the names.
+
+### Switch Edition game transport
+
+Harbor 1.0.17 accepted an authenticated service guest over the same packet
+framing used by Wii U Edition. In the observed exchange a station response
+was 840 bytes, the mesh response 164 and the reliable mesh update 612.
+The station acknowledgement uses the final four bytes. The single-player
+FE test greeting uses little-endian 1 at offsets 1 and 5, a 32-byte
+synthetic ID at 9 and the name at 137. The FF reply was 1,793 bytes, with
+eight 224-byte rows starting at 1. The host and guest PIDs appeared at
+17 and 241, names at 41 and 265. This describes the two-player case.
+
+The E8/02 exchange confirmed network version 0x0780, big-endian in game
+packets. The 02 host record had a 32-byte player ID. The guest reached
+login, received D6 spawn and channel 2 chunks. The recorded channel 1
+sample walked as 182 packets with no remaining bytes. The Switch host
+login tail was 46 bytes. AddEntity and AddMob used 32-bit coordinates.
+The Wii U conversion handles only positions that fit the signed shorts.
+The survival login field mapping still needs console verification.
+
+A full-width 33 column carried variable height, zlib, then run-length
+encoding. At height 84 the expanded data had 54,016 bytes, comprising
+21,504 block IDs, three half-byte arrays for block data and light, and
+256 biome bytes. The decoder assumes Y/Z/X block IDs and X/Z/Y nibble
+stores with the lower nibble first. Repacking and parsing checks structural
+consistency. Verify orientation, light, biomes and edits in game.
+
+For private capture replay, set `MC_SWITCH_STREAM` to a host channel 1
+stream beginning at a packet boundary and including spawn. Run
+`go test ./internal/lce/walk -run TestSwitchHostStream`.
+`TestSwitchLiveRelay` additionally takes `MC_SWITCH_TRIAL` (gathering ID)
+and the guest test settings. It uses a simulated Wii U client on loopback.

@@ -138,7 +138,7 @@ func (w *WiiU) ResolvePID(ctx context.Context, pid uint32) (string, error) {
 	return w.resolvePID(ctx, pid)
 }
 
-func (w *WiiU) resolveAccount(ctx context.Context, account string) (uint32, error) {
+func (w *WiiU) ResolveAccount(ctx context.Context, account string) (uint32, error) {
 	w.mu.Lock()
 	p, ok := w.pids[account]
 	w.mu.Unlock()
@@ -204,7 +204,7 @@ func (w *WiiU) Hosted(ctx context.Context) ([]Game, error) {
 
 // Advertise keeps a gathering owned by the host's Wii U PID and the host's friend-visible presence for a game hosted elsewhere.
 func (w *WiiU) Advertise(ctx context.Context, g Game) error {
-	pid, err := w.resolveAccount(ctx, g.HostAcct)
+	pid, err := w.ResolveAccount(ctx, g.HostAcct)
 	if err != nil {
 		return err
 	}

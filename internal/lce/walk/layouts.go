@@ -181,6 +181,9 @@ func login(r *rd) {
 	r.uid()
 	r.uid()
 	r.skip(1 + 4 + 1 + 4 + 1 + 4 + 4 + 2 + 8 + 2 + 1 + 12)
+	if r.d == Switch {
+		r.skip(2)
+	}
 }
 
 func clientPreLogin(r *rd) {
@@ -218,7 +221,11 @@ func addPlayer(r *rd) {
 func addEntity(r *rd) {
 	r.skip(2)
 	r.jutf()
-	r.skip(1 + 6 + 2)
+	if r.d == Switch {
+		r.skip(1 + 12 + 2)
+	} else {
+		r.skip(1 + 6 + 2)
+	}
 	if r.i32() >= 0 {
 		r.skip(6)
 	}
@@ -228,7 +235,11 @@ func addMob(r *rd) {
 	r.skip(2)
 	r.jutf()
 	r.varint()
-	r.skip(6 + 3 + 6)
+	if r.d == Switch {
+		r.skip(12 + 3 + 6)
+	} else {
+		r.skip(6 + 3 + 6)
+	}
 	r.skip(4 * r.u8())
 	r.meta()
 	r.cnbt()
