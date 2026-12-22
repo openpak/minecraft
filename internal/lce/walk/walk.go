@@ -61,8 +61,9 @@ func (d Dialect) UIDLen() int {
 
 // Packet is one packet of the stream.
 type Packet struct {
-	ID  byte
-	Raw []byte // id byte and body, aliasing the walked buffer
+	ID       byte
+	Metadata int    // offset of the entity data list, zero when absent
+	Raw      []byte // id byte and body, aliasing the walked buffer
 	// UIDs are the offsets in Raw of every PlayerUID field (02, 01, 14, D1, E7, CE).
 	UIDs []int
 	// Version is the offset in Raw of the net version short (E8, 02), 0 when the packet has none.
@@ -92,7 +93,7 @@ func Next(b []byte, d Dialect) (Packet, error) {
 	if r.err != nil {
 		return Packet{ID: b[0]}, r.err
 	}
-	return Packet{ID: b[0], Raw: b[:r.i], UIDs: r.uids, Version: r.ver}, nil
+	return Packet{ID: b[0], Raw: b[:r.i], UIDs: r.uids, Metadata: r.metadata, Version: r.ver}, nil
 }
 
 // Walk splits b into whole packets. rest is the unparsed tail: a partial packet when err is nil, or the bytes from the
@@ -114,12 +115,13 @@ func Walk(b []byte, d Dialect) (pkts []Packet, rest []byte, err error) {
 
 // rd reads one packet. Errors stick; every read after one is a no-op.
 type rd struct {
-	b    []byte
-	i    int
-	err  error
-	d    Dialect
-	uids []int
-	ver  int
+	b        []byte
+	i        int
+	err      error
+	d        Dialect
+	uids     []int
+	ver      int
+	metadata int
 }
 
 func (r *rd) take(n int) []byte {
@@ -243,35 +245,40 @@ func (r *rd) item() {
 // meta: SynchedEntityData::unpack 0x0299be04, entries of byte id (0xFF ends) and byte serializer type; type values from the
 // twelve EntityDataSerializers read() functions (0x0239c9c4-0x023a7450).
 func (r *rd) meta() {
+	r.metadata = r.i
 	for r.err == nil {
 		if r.u8() == 0xff {
 			return
 		}
-		switch r.u8() {
-		case 0, 10, 6: // byte, direction (one raw byte), boolean
-			r.skip(1)
-		case 1, 5: // int, block state: VarInt
-			r.varint()
-		case 2: // float
-			r.skip(4)
-		case 3: // string: readUTF
-			r.jutf()
-		case 4: // item
-			r.item()
-		case 7: // rotations: three floats
-			r.skip(12)
-		case 8: // block pos: long
+		r.metaValue(r.u8())
+	}
+}
+
+func (r *rd) metaValue(kind int) {
+	switch kind {
+	case 0, 10, 6: // byte, direction (one raw byte), boolean
+		r.skip(1)
+	case 1, 5: // int, block state: VarInt
+		r.varint()
+	case 2: // float
+		r.skip(4)
+	case 3: // string: readUTF
+		r.jutf()
+	case 4: // item
+		r.item()
+	case 7: // rotations: three floats
+		r.skip(12)
+	case 8: // block pos: long
+		r.skip(8)
+	case 9: // optional block pos
+		if r.u8() != 0 {
 			r.skip(8)
-		case 9: // optional block pos
-			if r.u8() != 0 {
-				r.skip(8)
-			}
-		case 11: // compound tag
-			r.nbt()
-		default:
-			if r.err == nil {
-				r.err = fmt.Errorf("%w: entity data type", ErrBad)
-			}
+		}
+	case 11: // compound tag
+		r.nbt()
+	default:
+		if r.err == nil {
+			r.err = fmt.Errorf("%w: entity data type", ErrBad)
 		}
 	}
 }

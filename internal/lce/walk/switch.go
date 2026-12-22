@@ -7,26 +7,58 @@ import (
 	"github.com/openpak/minecraft/internal/lcechunk"
 )
 
-// SwitchHostPacket converts a Switch host packet for a Wii U client. Call
+// SwitchHost tracks identity and entity layouts for one Switch-hosted world.
+// Use one instance per session in host packet order.
+type SwitchHost struct {
+	IDs     UIDMap
+	animals map[int]bool
+}
+
+// Convert converts a Switch host packet for a Wii U client. Call
 // only on a complete packet parsed as Switch. The reverse login is produced
 // by the guest adapter, using the guest's linked Switch identity.
-func SwitchHostPacket(p Packet, ids *UIDMap) ([]byte, error) {
+func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
+	ids := &h.IDs
 	b := p.Raw
 	switch p.ID {
+	case 0x14:
+		delete(h.animals, int(binary.BigEndian.Uint32(b[1:])))
+		out := Translate(p, Switch, WiiU, ids)
+		return switchMetadata(out, p.Metadata-(len(b)-len(out)), false)
+	case 0x28:
+		r := rd{b: b, i: 1}
+		id := r.varint()
+		return switchMetadata(b, p.Metadata, h.animals[id])
+	case 0x1d:
+		r := rd{b: b, i: 1}
+		for n := r.varint(); n > 0 && r.err == nil; n-- {
+			delete(h.animals, r.i32())
+		}
+		return b, r.err
 	case 0x33:
 		return lcechunk.SwitchToWiiU(b)
 	case 0x17, 0x18, 0x22:
 		// Entity positions are three ints in Switch and three shorts on Wii U.
-		r := rd{b: b, i: 3, d: Switch}
+		r := rd{b: b, i: 1, d: Switch}
+		var animal bool
 		if p.ID == 0x22 {
-			r.i = 1
-		} else {
-			r.jutf()
-		}
-		if p.ID == 0x17 {
-			r.skip(1)
-		} else {
 			r.varint()
+		} else {
+			id := r.u16()
+			r.jutf()
+			delete(h.animals, id)
+			if p.ID == 0x17 {
+				r.skip(1)
+			} else {
+				switch r.varint() {
+				case 90, 91, 92, 93, 95:
+					if h.animals == nil {
+						h.animals = make(map[int]bool)
+					}
+					h.animals[id] = true
+					animal = true
+				}
+			}
 		}
 		if r.err != nil || len(b) < r.i+12 {
 			return nil, ErrShort
@@ -39,7 +71,11 @@ func SwitchHostPacket(p Packet, ids *UIDMap) ([]byte, error) {
 			}
 			out = binary.BigEndian.AppendUint16(out, uint16(v))
 		}
-		return append(out, b[r.i:]...), nil
+		out = append(out, b[r.i:]...)
+		if p.ID == 0x18 {
+			return switchMetadata(out, p.Metadata-6, animal)
+		}
+		return out, nil
 	case 1:
 		// The 1.0.17 host has six extra world-size bytes and lacks the
 		// final four bytes of the Wii U survival login.
@@ -52,4 +88,39 @@ func SwitchHostPacket(p Packet, ids *UIDMap) ([]byte, error) {
 		return append(out, 0, 0, 0, 63), nil
 	}
 	return Translate(p, Switch, WiiU, ids), nil
+}
+
+// Wii U has a boolean at index 6 before the Switch string, and a
+// second integer at index 20 for the observed land animals. Leave
+// Wii U-only fields at their client defaults. Sparse updates must not
+// reset them. The 0xff terminator can be followed by compressed NBT.
+func switchMetadata(b []byte, start int, animal bool) ([]byte, error) {
+	if start <= 0 || start >= len(b) {
+		return nil, ErrBad
+	}
+	r := rd{b: b, i: start}
+	out := append([]byte(nil), b...)
+	for r.err == nil {
+		at := r.i
+		field := r.u8()
+		if field == 255 {
+			return out, nil
+		}
+		index := field
+		if field >= 6 {
+			index++
+		}
+		if animal && field >= 19 {
+			index++
+		}
+		if index >= 255 {
+			return nil, ErrBad
+		}
+		r.metaValue(r.u8())
+		if r.err != nil {
+			return nil, r.err
+		}
+		out[at] = byte(index)
+	}
+	return nil, r.err
 }

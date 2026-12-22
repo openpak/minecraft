@@ -208,3 +208,18 @@ decoded block states, lighting and biomes to the Wii U input. It reports
 layered tiles and IDs above 255 separately. Neither can be represented
 faithfully by the current encoder. This test does not advertise a Wii U
 host or handle a live Switch guest.
+
+### Switch entity data
+
+In Switch Edition 1.0.17, entity field 6 is a string. Wii U v688 has
+a boolean at 6 and the string at 7. The Switch relay shifts indices
+from 6 onward by one in AddPlayer (14), AddMob (18) and SetEntityData
+(28). Mob types 90, 91, 92, 93 and 95 also have an extra Wii U integer
+at 20. Their Switch indices from 19 onward move by two in total.
+The relay remembers those types for subsequent updates and forgets
+them on removal or ID reuse. Missing fields retain the client's defaults.
+
+Use one SwitchHost per world. Field values use the serializer selected
+by the type byte. A value can contain FF, so the metadata terminator is
+recognized only at a field boundary. Packet length alone cannot confirm
+that the receiving game expects a particular type at a given index.

@@ -101,7 +101,7 @@ type switchSession struct {
 	send                            func([]byte)
 	name                            string
 	hostUID, guestUID               [20]byte
-	ids                             walk.UIDMap
+	world                           walk.SwitchHost
 	buffers                         [3][]byte
 	station                         *pia5.Joiner
 	greeted, prelogin, login, spawn bool
@@ -172,7 +172,7 @@ func (s *switchSession) fromConsole(b []byte) error {
 		}
 		copy(s.guestUID[:], b[5:25])
 		uid := lce.SwitchUID(s.station.PID)
-		s.ids.Pair(s.guestUID[:], uid[:])
+		s.world.IDs.Pair(s.guestUID[:], uid[:])
 		s.station.SendGame(lce.SwitchHello(s.station.PID, s.name))
 		return nil
 	}
@@ -204,7 +204,7 @@ func (s *switchSession) fromConsole(b []byte) error {
 			}
 			out = lce.SwitchLogin(s.station.PID, s.name)
 		default:
-			out = walk.Translate(p, walk.WiiU, walk.Switch, &s.ids)
+			out = walk.Translate(p, walk.WiiU, walk.Switch, &s.world.IDs)
 		}
 		s.station.SendGame(append([]byte{0, 1}, out...))
 	}
@@ -262,7 +262,7 @@ func (s *switchSession) fromHost(b []byte) error {
 				return errors.New("unsupported Switch prelogin")
 			}
 			i := p.UIDs[0]
-			s.ids.Pair(s.hostUID[:], p.Raw[i:i+32])
+			s.world.IDs.Pair(s.hostUID[:], p.Raw[i:i+32])
 			s.prelogin = true
 		case 1:
 			s.login = true
@@ -271,7 +271,7 @@ func (s *switchSession) fromHost(b []byte) error {
 		case 0x33:
 			s.chunks++
 		}
-		out, err := walk.SwitchHostPacket(p, &s.ids)
+		out, err := s.world.Convert(p)
 		if err != nil {
 			return fmt.Errorf("Switch packet %02x: %w", p.ID, err)
 		}

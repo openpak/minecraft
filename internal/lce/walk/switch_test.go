@@ -24,10 +24,10 @@ func TestSwitchHostStream(t *testing.T) {
 	if len(rest) > 0 || e != nil {
 		t.Fatalf("%d leftover, %v", len(rest), e)
 	}
-	var ids UIDMap
+	var host SwitchHost
 	var spawn bool
 	for _, p := range packets {
-		out, e := SwitchHostPacket(p, &ids)
+		out, e := host.Convert(p)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -57,8 +57,8 @@ func TestSwitchLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw[p.UIDs[0]] = 1
-	ids := new(UIDMap)
-	out, err := SwitchHostPacket(p, ids)
+	host := new(SwitchHost)
+	out, err := host.Convert(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestSwitchTeleport(t *testing.T) {
 	if err != nil || len(rest) != 0 || len(ps) != 2 || ps[1].ID != 0x23 {
 		t.Fatalf("teleport lost alignment: %v", err)
 	}
-	out, err := SwitchHostPacket(ps[0], new(UIDMap))
+	out, err := new(SwitchHost).Convert(ps[0])
 	want := []byte{0x22, 0x80, 1, 0x80, 0, 0, 64, 0x7f, 0xff, 0xc0, 0x40, 1}
 	if err != nil || !bytes.Equal(out, want) {
 		t.Fatalf("got %x, err %v", out, err)
@@ -91,7 +91,7 @@ func TestSwitchTeleport(t *testing.T) {
 		t.Fatal("invalid Wii U teleport")
 	}
 	stream[13] = 0x80
-	if _, err := SwitchHostPacket(ps[0], new(UIDMap)); err == nil {
+	if _, err := new(SwitchHost).Convert(ps[0]); err == nil {
 		t.Fatal("overflow accepted")
 	}
 }
@@ -146,4 +146,48 @@ func TestWiiUColumnsCapture(t *testing.T) {
 		t.Fatal("no complete columns")
 	}
 	t.Logf("%d full columns preserved, %d layered and %d extended-ID columns explicitly refused", count, layered, extended)
+}
+
+func TestSwitchMetadata(t *testing.T) {
+	var host SwitchHost
+	convert := func(raw []byte) Packet {
+		t.Helper()
+		original := bytes.Clone(raw)
+		p, err := Next(raw, Switch)
+		if err != nil || len(p.Raw) != len(raw) {
+			t.Fatalf("bad test packet %x: %v", raw, err)
+		}
+		out, err := host.Convert(p)
+		if err != nil || !bytes.Equal(raw, original) {
+			t.Fatalf("conversion %x: %v", raw, err)
+		}
+		q, err := Next(out, WiiU)
+		if err != nil || len(q.Raw) != len(out) {
+			t.Fatalf("bad output %x: %v", out, err)
+		}
+		return q
+	}
+	check := func(p Packet, want []byte) {
+		t.Helper()
+		if p.Metadata == 0 || !bytes.Equal(p.Raw[p.Metadata:], want) {
+			t.Fatalf("metadata %x want %x", p.Raw[p.Metadata:], want)
+		}
+	}
+	// The string contains bytes that look like field indices and a terminator.
+	fields := []byte{5, 6, 0, 6, 3, 0, 3, 6, 19, 255, 10, 2, 65, 160, 0, 0, 19, 0, 7, 255}
+	want := []byte{5, 6, 0, 7, 3, 0, 3, 6, 19, 255, 11, 2, 65, 160, 0, 0, 21, 0, 7, 255}
+	mob := append([]byte{0x18, 0, 145, 0, 0, 91}, make([]byte, 22)...)
+	mob = append(mob, fields...)
+	mob = append(mob, 255, 255)
+	check(convert(mob), append(want, 255, 255))
+	update := []byte{0x28, 145, 1, 1, 2, 3, 4, 19, 0, 8, 255}
+	check(convert(update), []byte{21, 0, 8, 255})
+	convert([]byte{0x1d, 1, 0, 0, 0, 145})
+	check(convert(update), []byte{20, 0, 8, 255})
+	player := make([]byte, 1+4+2+15+64+17)
+	player[0] = 0x14
+	check(convert(append(player, 19, 11, 0, 0, 255)), []byte{20, 11, 0, 0, 255})
+	if _, err := switchMetadata([]byte{0, 254, 0, 1, 255}, 1, false); err == nil {
+		t.Fatal("mapped a field to the terminator")
+	}
 }
