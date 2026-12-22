@@ -2,8 +2,13 @@ package walk
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/openpak/minecraft/internal/lcechunk"
 )
 
 func TestSwitchHostStream(t *testing.T) {
@@ -89,4 +94,56 @@ func TestSwitchTeleport(t *testing.T) {
 	if _, err := SwitchHostPacket(ps[0], new(UIDMap)); err == nil {
 		t.Fatal("overflow accepted")
 	}
+}
+
+func TestWiiUColumnsCapture(t *testing.T) {
+	dir := os.Getenv("MC_CAPTURE_DIR")
+	if dir == "" {
+		t.Skip("set MC_CAPTURE_DIR for Wii U host replay")
+	}
+	stream, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch0002.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, layered, extended := 0, 0, 0
+	packets, rest, err := Walk(stream, WiiU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d bytes of incomplete final packet", len(rest))
+	for _, packet := range packets {
+		if packet.ID != 0x33 {
+			continue
+		}
+		p := packet.Raw
+		end := 19 + int(binary.BigEndian.Uint32(p[15:])&0x3fffffff)
+		if p[1] != 1 || p[12] != 15 || p[13] != 255 || p[14] != 15 {
+			continue
+		}
+		out, err := lcechunk.WiiUToSwitch(p)
+		if errors.Is(err, lcechunk.ErrSwitchBlockRange) {
+			extended++
+			continue
+		}
+		if errors.Is(err, lcechunk.ErrLayeredTile) {
+			layered++
+			continue
+		}
+		if err != nil {
+			t.Fatalf("column %d: %v", count, err)
+		}
+		got, err := lcechunk.SwitchColumn(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := lcechunk.Unpack(p[19:end])
+		if err != nil || *got != *want {
+			t.Fatalf("column %d changed: %v", count, err)
+		}
+		count++
+	}
+	if count == 0 {
+		t.Fatal("no complete columns")
+	}
+	t.Logf("%d full columns preserved, %d layered and %d extended-ID columns explicitly refused", count, layered, extended)
 }

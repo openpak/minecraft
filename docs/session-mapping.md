@@ -197,3 +197,14 @@ The paired relay records the last session milestones when it disconnects.
 `login` and `spawn` describe the Switch host's replies. `chunks` counts
 host column packets. `positionAck` means the Wii U client sent 87 after
 the host sent D6. Check the client screen to confirm rendering.
+
+### Reverse terrain replay
+
+Set `MC_CAPTURE_DIR` to a local capture directory with a Wii U host
+channel 2 stream (`game_h2j_ch0002.bin`). Run
+`go test -v ./internal/lce/walk -run TestWiiUColumnsCapture`.
+The offline encoder writes full-height Switch columns and compares
+decoded block states, lighting and biomes to the Wii U input. It reports
+layered tiles and IDs above 255 separately. Neither can be represented
+faithfully by the current encoder. This test does not advertise a Wii U
+host or handle a live Switch guest.

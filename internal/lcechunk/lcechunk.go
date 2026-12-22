@@ -177,6 +177,8 @@ func Parse(raw []byte) (*Column, error) {
 	return c, nil
 }
 
+var ErrLayeredTile = errors.New("lcechunk: layered tile requires secondary block support")
+
 func parseSection(c *Column, s int, sec []byte) error {
 	for ti := 0; ti < 64; ti++ {
 		e := binary.LittleEndian.Uint16(sec[ti*2:])
@@ -187,7 +189,21 @@ func parseSection(c *Column, s int, sec []byte) error {
 			for i := range v {
 				v[i] = e
 			}
-		case 14:
+		case 7, 9:
+			return ErrLayeredTile
+		case 14, 15:
+			// Mode 15 carries a second array of 64 little-endian states.
+			// Only flatten tiles whose entire secondary layer is empty.
+			if mode == 15 {
+				if 128+off+256 > len(sec) {
+					return errors.New("lcechunk: layered tile overruns")
+				}
+				for _, v := range sec[128+off+128 : 128+off+256] {
+					if v != 0 {
+						return ErrLayeredTile
+					}
+				}
+			}
 			if 128+off+128 > len(sec) {
 				return errors.New("lcechunk: tile overruns")
 			}
