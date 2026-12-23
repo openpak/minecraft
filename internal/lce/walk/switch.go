@@ -11,7 +11,7 @@ import (
 // Use one instance per session in host packet order.
 type SwitchHost struct {
 	IDs     UIDMap
-	animals map[int]bool
+	animals entityLayouts
 }
 
 // Convert converts a Switch host packet for a Wii U client. Call
@@ -50,26 +50,7 @@ func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
 	case 0x17, 0x18, 0x22:
 		// Entity positions are three ints in Switch and three shorts on Wii U.
 		r := rd{b: b, i: 1, d: Switch}
-		var animal bool
-		if p.ID == 0x22 {
-			r.varint()
-		} else {
-			id := r.u16()
-			r.jutf()
-			delete(h.animals, id)
-			if p.ID == 0x17 {
-				r.skip(1)
-			} else {
-				switch r.varint() {
-				case 90, 91, 92, 93, 95:
-					if h.animals == nil {
-						h.animals = make(map[int]bool)
-					}
-					h.animals[id] = true
-					animal = true
-				}
-			}
-		}
+		animal := h.animals.position(&r, p.ID)
 		if r.err != nil || len(b) < r.i+12 {
 			return nil, ErrShort
 		}
@@ -210,4 +191,31 @@ func WiiUTerrainToSwitch(p Packet) ([]byte, error) {
 	default:
 		return nil, ErrUnknown
 	}
+}
+
+// Both editions use the same entity prefix before their different coordinate
+// widths. Track the observed land animals until removal or ID reuse.
+type entityLayouts map[int]bool
+
+func (animals *entityLayouts) position(r *rd, packet byte) bool {
+	if packet == 0x22 {
+		r.varint()
+		return false
+	}
+	id := r.u16()
+	r.jutf()
+	delete(*animals, id)
+	if packet == 0x17 {
+		r.skip(1)
+		return false
+	}
+	switch r.varint() {
+	case 90, 91, 92, 93, 95:
+		if *animals == nil {
+			*animals = make(entityLayouts)
+		}
+		(*animals)[id] = true
+		return true
+	}
+	return false
 }

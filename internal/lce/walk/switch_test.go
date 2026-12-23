@@ -66,11 +66,19 @@ func TestSwitchLogin(t *testing.T) {
 	if err != nil || len(q.Raw) != len(out) || len(q.UIDs) != 2 || q.Raw[q.UIDs[0]] != 1 {
 		t.Fatal("invalid converted login")
 	}
+	back, err := WiiUSurvivalLoginToSwitch(q, &host.IDs, [6]byte{0, 192, 0, 0, 0, 6})
+	if err != nil || !bytes.Equal(back, raw) {
+		t.Fatalf("login round trip: %v", err)
+	}
 	want := make([]byte, 44)
 	want[5], want[10], want[20], want[23] = 1, 1, 1, 24
 	want[28], want[29], want[43] = 128, 1, 63
 	if !bytes.Equal(out[q.UIDs[1]+20:], want) {
 		t.Fatal("survival settings differ from Wii U login")
+	}
+	out[len(out)-1] = 64
+	if _, err := WiiUSurvivalLoginToSwitch(q, &host.IDs, [6]byte{}); !errors.Is(err, ErrBad) {
+		t.Fatal("unrepresentable sea level accepted")
 	}
 }
 
@@ -89,6 +97,10 @@ func TestSwitchTeleport(t *testing.T) {
 	}
 	if p, err := Next(out, WiiU); err != nil || len(p.Raw) != len(out) {
 		t.Fatal("invalid Wii U teleport")
+	}
+	back, err := new(WiiUHostToSwitch).Convert(Packet{ID: 0x22, Raw: out})
+	if err != nil || !bytes.Equal(back, raw) {
+		t.Fatalf("teleport round trip: %v", err)
 	}
 	stream[13] = 0x80
 	if _, err := new(SwitchHost).Convert(ps[0]); err == nil {
@@ -149,6 +161,7 @@ func TestWiiUColumnsCapture(t *testing.T) {
 }
 
 func TestSwitchMetadata(t *testing.T) {
+	var reverse WiiUHostToSwitch
 	var host SwitchHost
 	convert := func(raw []byte) Packet {
 		t.Helper()
@@ -164,6 +177,10 @@ func TestSwitchMetadata(t *testing.T) {
 		q, err := Next(out, WiiU)
 		if err != nil || len(q.Raw) != len(out) {
 			t.Fatalf("bad output %x: %v", out, err)
+		}
+		back, err := reverse.Convert(q)
+		if err != nil || !bytes.Equal(back, original) {
+			t.Fatalf("metadata round trip %x: %v", p.ID, err)
 		}
 		return q
 	}
@@ -357,5 +374,73 @@ func TestSwitchChunkChangesWithoutData(t *testing.T) {
 		if raw := out[9*i:]; raw[0] != 0x35 || binary.BigEndian.Uint16(raw[5:]) != state {
 			t.Fatalf("wrong state in change %d", i)
 		}
+	}
+}
+
+func TestWiiUHostPacketsCapture(t *testing.T) {
+	dir := os.Getenv("MC_CAPTURE_DIR")
+	if dir == "" {
+		t.Skip("set MC_CAPTURE_DIR for Wii U host replay")
+	}
+	stream, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch0001.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, _, err := Walk(stream, WiiU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var host SwitchHost
+	reverse := WiiUHostToSwitch{Settings: [6]byte{0, 192, 0, 0, 0, 6}}
+	again := WiiUHostToSwitch{Settings: reverse.Settings}
+	counts := map[byte]int{}
+	for _, p := range packets {
+		switch p.ID {
+		case 1, 0x14, 0x17, 0x18, 0x1d, 0x22, 0x28:
+		default:
+			continue
+		}
+		raw, err := reverse.Convert(p)
+		if err != nil {
+			t.Fatalf("id %x: %v", p.ID, err)
+		}
+		q, err := Next(raw, Switch)
+		if err != nil || len(q.Raw) != len(raw) {
+			t.Fatalf("invalid Switch packet %x: %v", p.ID, err)
+		}
+		back, err := host.Convert(q)
+		if err != nil || p.Metadata == 0 && !bytes.Equal(back, p.Raw) {
+			t.Fatalf("round trip %x: %v", p.ID, err)
+		}
+		restored, err := Next(back, WiiU)
+		if err != nil || len(restored.Raw) != len(back) {
+			t.Fatalf("invalid restored packet %x: %v", p.ID, err)
+		}
+		twice, err := again.Convert(restored)
+		if err != nil || !bytes.Equal(twice, raw) {
+			t.Fatalf("unstable conversion %x: %v", p.ID, err)
+		}
+		counts[p.ID]++
+	}
+	t.Logf("converted %v", counts)
+	if counts[1] == 0 || counts[0x17] == 0 || counts[0x22] == 0 {
+		t.Fatal("missing login, object spawn or teleport")
+	}
+}
+
+func TestWiiUMetadataProjection(t *testing.T) {
+	data := []byte{0x18, 6, 6, 1, 7, 3, 0, 2, 6, 255, 20, 1, 128, 1, 21, 0, 5, 255, 255, 255}
+	original := bytes.Clone(data)
+	out, err := wiiUMetadata(data, 1, true)
+	if err != nil || !bytes.Equal(out, []byte{0x18, 6, 3, 0, 2, 6, 255, 19, 0, 5, 255, 255, 255}) || !bytes.Equal(original, data) {
+		t.Fatalf("animal fields: %x %v", out, err)
+	}
+	for _, bad := range [][]byte{{0x28, 6, 0, 1, 255}, {0x28, 20, 0, 0, 255}, {0x28, 7, 3, 0, 1, 1}} {
+		if _, err := wiiUMetadata(bad, 1, true); err == nil {
+			t.Fatal("accepted malformed or unsupported metadata")
+		}
+	}
+	if _, err := new(WiiUHostToSwitch).Convert(Packet{ID: 0x34, Raw: []byte{0x34}}); !errors.Is(err, ErrUnknown) {
+		t.Fatal("unsupported batch accepted")
 	}
 }

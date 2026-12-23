@@ -183,6 +183,18 @@ In the recorded survival login, removing bytes 25 through 30 of the
 integer) matches the 44-byte Wii U tail. Other world sizes and modes
 still need independent verification.
 
+For the reverse direction, WiiUSurvivalLoginToSwitch requires an explicit
+six-byte settings field and a session UID map. It rejects a sea level
+other than 63. WiiUHostToSwitch sign-extends each short coordinate on
+object spawn (0x17), mob spawn (0x18) and teleport (0x22). Replaying a Wii U survival
+stream through both encoders reproduced one login, six spawns and 691
+teleports byte for byte. The converter also tracks animal IDs across
+spawn, removal and reuse. It removes the Wii U-only boolean at index 6
+and the additional integer at index 20 for known land animals. A second
+conversion produced identical Switch bytes for 158 mob spawns and 618
+metadata updates. This checks packet conversion only. Switch
+guests cannot yet connect to a Wii U host.
+
 A full-width 33 column carried variable height, zlib, then run-length
 encoding. At height 84 the expanded data had 54,016 bytes, comprising
 21,504 block IDs, three half-byte arrays for block data and light, and
