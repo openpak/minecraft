@@ -146,3 +146,9 @@ Use the same release on the relay. The watch appends a 16-digit hex
 generation to `switch:<gathering>:<guest PID>` for each new advertisement
 so returning guests receive a fresh Wii U roster. Refreshes retain the
 generation. The guest PID and Switch friendship checks still apply.
+
+In a paired v0.4.11 test, the Wii U guest joined through the Join tab,
+disconnected unexpectedly, then found and rejoined the same running
+Switch world. Both clients saw the guest mine and the host replace the
+same block on both visits. Two earlier attempts in another session
+timed out before gameplay.

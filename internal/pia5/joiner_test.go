@@ -1,6 +1,7 @@
 package pia5
 
 import (
+	"bytes"
 	"encoding/hex"
 	"net"
 	"net/netip"
@@ -96,8 +97,11 @@ func TestJoinerAgainstRecordedHost(t *testing.T) {
 	expect("host ack", feed(ProtoStation, 0, "050000007cacb3a5"))
 	// .3453 host inverse request -> .3520 ack and connection response
 	resp := "0200080300000000005d949b501e09ec21467269656e64" + zeros(29) + "02010101" + zeros(122) + "ff" + zeros(72) + "7cacb3a6"
-	expect("connection response", feed(ProtoStation, 0, "01bb0801000000006327d9787b51c8edc40a590218c1f2000000005d949b501e09ec2100000003010f00010203000000000000000a57000814a2000000005d949b501e09ec2100000003010f000102000000000000000059cdf587"),
-		"0500000059cdf587", resp)
+	// If our response is lost, the repeated inverse request needs the same answer.
+	for range 2 {
+		expect("connection response", feed(ProtoStation, 0, "01bb0801000000006327d9787b51c8edc40a590218c1f2000000005d949b501e09ec2100000003010f00010203000000000000000a57000814a2000000005d949b501e09ec2100000003010f000102000000000000000059cdf587"),
+			"0500000059cdf587", resp)
+	}
 	// .3973 host connection response -> .4161 ack, .4357 session join
 	expect("session join", feed(ProtoStation, 0, "0200080300000000006327d9787b51c8ed467269656e64"+zeros(29)+"02010101"+zeros(122)+"ff"+zeros(72)+"59cdf588"),
 		"0500000059cdf588", "01fd00000a590218de9d7cacb3a7")
@@ -134,4 +138,49 @@ func TestJoinerAgainstRecordedHost(t *testing.T) {
 func zeros(n int) string {
 	b := make([]byte, n)
 	return hex.EncodeToString(b)
+}
+
+func TestSessionRetryAndEarlyMesh(t *testing.T) {
+	c, _ := NewCipher(make([]byte, 16), 2)
+	out := &sink{c: c}
+	host := netip.MustParseAddrPort("192.0.2.1:5000")
+	j := &Joiner{Conn: out, Cipher: c, Host: host, Self: netip.MustParseAddrPort("192.0.2.2:5001")}
+	j.init()
+	station := make([]byte, 255)
+	station[0] = 2
+	j.message(host, Message{Proto: ProtoStation, Payload: station})
+	initial := out.take()
+	if len(initial) != 2 || initial[1].Proto != ProtoSession {
+		t.Fatal("missing initial session request")
+	}
+	j.kick()
+	if got := out.take(); len(got) != 1 || got[0].Proto != ProtoSession || !bytes.Equal(got[0].Payload, initial[1].Payload) {
+		t.Error("lost session request was not repeated")
+	}
+	mesh := Reliable{Flags: 3, Seq: FirstSeq, Ack: FirstSeq, Payload: make([]byte, 588)}.Marshal()
+	j.message(host, Message{Proto: ProtoSession, Port: 1, Payload: mesh})
+	out.take()
+	select {
+	case <-j.Joined:
+		t.Fatal("mesh alone opened game traffic")
+	default:
+	}
+	response := make([]byte, 164)
+	response[0] = 2
+	response[163] = 42
+	for range 2 {
+		j.message(host, Message{Proto: ProtoSession, Payload: response})
+		if got := out.take(); len(got) != 1 || got[0].Proto != ProtoStation || !bytes.Equal(got[0].Payload, stationAck(42)) {
+			t.Fatal("missing session acknowledgement")
+		}
+	}
+	select {
+	case <-j.Joined:
+	default:
+		t.Fatal("late response did not open game traffic")
+	}
+	j.kick()
+	if len(out.take()) != 0 {
+		t.Fatal("continued retries after connection")
+	}
 }

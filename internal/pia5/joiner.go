@@ -38,22 +38,23 @@ type Joiner struct {
 	Debug       func(proto, port uint8, n int)
 	OnTraversed func(from netip.AddrPort)
 
-	mu        sync.Mutex
-	nonce     [8]byte
-	start     time.Time
-	pktID     uint16
-	connected bool
-	traversed bool
-	ourAck    uint32
-	hostConn  uint8
-	game      *stream
-	mesh      *stream
-	hostTimer uint16
-	respSent  bool
-	pending   [][]byte
-	rtts      int
-	lastRTT   time.Time
-	lastClock time.Time
+	mu               sync.Mutex
+	nonce            [8]byte
+	start            time.Time
+	pktID            uint16
+	connected        bool
+	traversed        bool
+	ourAck           uint32
+	hostConn         uint8
+	game             *stream
+	mesh             *stream
+	hostTimer        uint16
+	sessionRequested bool
+	meshReady        bool
+	pending          [][]byte
+	rtts             int
+	lastRTT          time.Time
+	lastClock        time.Time
 }
 
 func (j *Joiner) ms() uint64 { return uint64(time.Since(j.start).Milliseconds()) }
@@ -178,13 +179,15 @@ func (j *Joiner) handle(from netip.AddrPort, hd Header, msgs []Message) {
 	}
 }
 
-// kick sends what the current phase repeats: probes until a target answered, then the connection request until the host has.
+// kick sends what the current phase repeats: probes until a target answered, then the outstanding station or session request.
 func (j *Joiner) kick() {
 	switch {
 	case !j.traversed:
 		for _, t := range j.Targets {
 			j.probe(t)
 		}
+	case !j.connected && j.sessionRequested:
+		j.sendJoin()
 	case !j.connected:
 		j.sendRequest()
 	}
@@ -271,26 +274,22 @@ func (j *Joiner) message(from netip.AddrPort, m Message) {
 			}
 			j.hostConn = r.ConnID
 			j.emit(j.station(stationAck(r.AckID)))
-			if !j.respSent {
-				j.respSent = true
+			if !j.connected {
 				resp := connResponse(8, r.Public.PID, r.Public.CID, j.ourAck+1)
 				j.emit(j.station(resp))
 			}
 		case len(p) >= 255 && p[0] == 2: // the host's response
 			j.emit(j.station(stationAck(binary.BigEndian.Uint32(p[len(p)-4:]))))
 			if !j.connected {
-				join := append([]byte{1, 0xfd, 0, 0}, j.Self.Addr().AsSlice()...)
-				join = binary.BigEndian.AppendUint16(join, j.Self.Port())
-				join = binary.BigEndian.AppendUint32(join, j.ourAck+2)
-				j.emit(Message{Flags: 1, Proto: ProtoSession, Payload: join})
+				j.sessionRequested = true
+				j.sendJoin()
 			}
 		}
 	case ProtoSession:
 		if m.Port == 0 && len(m.Payload) >= 164 && m.Payload[0] == 2 { // join response
-			if !j.connected {
-				j.connected = true
-				j.emit(j.station(stationAck(binary.BigEndian.Uint32(m.Payload[len(m.Payload)-4:]))))
-			}
+			j.connected = true
+			j.emit(j.station(stationAck(binary.BigEndian.Uint32(m.Payload[len(m.Payload)-4:]))))
+			j.markJoined()
 			return
 		}
 		if m.Port == 1 {
@@ -298,6 +297,24 @@ func (j *Joiner) message(from netip.AddrPort, m Message) {
 		}
 	case ProtoReliable:
 		j.reliable(j.game, m)
+	}
+}
+
+func (j *Joiner) sendJoin() {
+	join := append([]byte{1, 0xfd, 0, 0}, j.Self.Addr().AsSlice()...)
+	join = binary.BigEndian.AppendUint16(join, j.Self.Port())
+	join = binary.BigEndian.AppendUint32(join, j.ourAck+2)
+	j.emit(Message{Flags: 1, Proto: ProtoSession, Payload: join})
+}
+
+// The session response and reliable mesh update travel on separate ports and can arrive in either order.
+func (j *Joiner) markJoined() {
+	if j.connected && j.meshReady {
+		select {
+		case <-j.Joined:
+		default:
+			close(j.Joined)
+		}
 	}
 }
 
@@ -320,11 +337,8 @@ func (j *Joiner) reliable(s *stream, m Message) {
 			msg := s.asm
 			s.asm = nil
 			if s == j.mesh {
-				select {
-				case <-j.Joined:
-				default:
-					close(j.Joined)
-				}
+				j.meshReady = true
+				j.markJoined()
 			} else {
 				j.pending = append(j.pending, msg)
 			}

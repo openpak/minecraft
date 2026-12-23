@@ -160,6 +160,12 @@ The observation command prints only the mapping result, never the names.
 Harbor 1.0.17 accepted an authenticated service guest over the same packet
 framing used by Wii U Edition. In the observed exchange a station response
 was 840 bytes, the mesh response 164 and the reliable mesh update 612.
+After the station response the joiner retries the session request every
+300 ms with the same acknowledgement ID until the host answers. It
+acknowledges duplicate responses as well. Game traffic waits for both the
+session response on port 0 and a complete mesh update on port 1, in either
+order.
+
 The station acknowledgement uses the final four bytes. The single-player
 FE test greeting uses little-endian 1 at offsets 1 and 5, a 32-byte
 synthetic ID at 9 and the name at 137. The FF reply was 1,793 bytes, with
