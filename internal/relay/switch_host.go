@@ -53,14 +53,14 @@ func (s SwitchHostTrial) Run(ctx context.Context) (result ConsoleResult, err err
 				continue
 			}
 			defer conn.Close()
-			return s.serve(ctx, conn, cj.RunSwitch)
+			return s.serve(ctx, conn, cj.RunSwitch, 10*time.Second)
 		}
 		return result, errors.New("no available Switch bridge port")
 	}
 	return result, errors.New("Wii U trial world unavailable")
 }
 
-func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func(context.Context, SwitchSeat) (ConsoleResult, error)) (result ConsoleResult, err error) {
+func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func(context.Context, SwitchSeat) (ConsoleResult, error), interval time.Duration) (result ConsoleResult, err error) {
 	var id [20]byte
 	rand.Read(id[:])
 	cid := binary.BigEndian.Uint32(id[16:]) | 1
@@ -141,6 +141,7 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 	if err = s.Publish(ctx, a.Host, a.AppField); err != nil {
 		return result, err
 	}
+	var probed netip.AddrPort
 	renew := func() (bool, error) {
 		b, err := api.reservation(ctx, http.MethodPut, "host", body)
 		if err != nil {
@@ -149,9 +150,20 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 		if a.Host != b.Host || a.Guest != b.Guest || a.Gathering != b.Gathering || !bytes.Equal(a.Key, b.Key) {
 			return false, errors.New("Switch listing changed")
 		}
+		if b.Joined && b.Probe != "" {
+			target, err := netip.ParseAddrPort(b.Probe)
+			localTest := target.Addr().IsLoopback() && s.Console.Public.IsLoopback()
+			if err != nil || !target.Addr().Is4() || target.Port() < 1024 || (!localTest && (!target.Addr().IsGlobalUnicast() || target.Addr().IsPrivate())) {
+				return false, errors.New("invalid Switch probe endpoint")
+			}
+			if target != probed {
+				host.ProbeTo(target)
+				probed = target
+			}
+		}
 		return b.Joined, nil
 	}
-	tick := time.NewTicker(15 * time.Second)
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	var done chan struct{}
 	defer func() {

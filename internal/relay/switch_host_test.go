@@ -46,13 +46,16 @@ func TestSwitchHostTrialUDP(t *testing.T) {
 		}
 		b := a
 		b.Joined = admitted.Load()
+		if b.Joined {
+			b.Probe = guest.String()
+		}
 		json.NewEncoder(w).Encode(b)
 	}))
 	defer srv.Close()
 	received := make(chan string, 1)
 	c, _ := pia5.NewCipher(a.Key, a.Gathering)
 	joined := make(chan struct{})
-	j := &pia5.Joiner{Conn: gc, Self: guest, Host: host, HostPID: a.Host, PID: a.Guest, Cipher: c, Joined: joined, OnGame: func(msg []byte) { received <- string(msg) }}
+	j := &pia5.Joiner{Conn: gc, Self: guest, Passive: true, HostPID: a.Host, PID: a.Guest, Cipher: c, Joined: joined, OnGame: func(msg []byte) { received <- string(msg) }}
 	withdrawn := false
 	trial := SwitchHostTrial{Console: ConsoleJoin{Gathering: 77, Public: host.Addr()}, WiiUHost: 9, URL: srv.URL, Key: "test",
 		Publish: func(ctx context.Context, pid uint64, field string) error {
@@ -93,7 +96,7 @@ func TestSwitchHostTrialUDP(t *testing.T) {
 			return ConsoleResult{}, ctx.Err()
 		}
 		return ConsoleResult{Gathering: 77}, nil
-	})
+	}, 100*time.Millisecond)
 	if err != nil || res.Gathering != 77 || !withdrawn || !released.Load() {
 		t.Fatalf("withdrawn=%v released=%v err=%v", withdrawn, released.Load(), err)
 	}

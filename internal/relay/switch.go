@@ -32,6 +32,7 @@ type SwitchGuest struct {
 }
 
 type switchAdmission struct {
+	Probe     string `json:"probe,omitempty"`
 	Gathering uint32 `json:"gathering"`
 	AppField  string `json:"app_field"`
 	Joined    bool   `json:"joined"`

@@ -161,7 +161,9 @@ unsupported block IDs and secondary layers. The experimental
 `/internal/minecraft/host` and binds one UDP port in 22970–22979.
 The caller must validate both accounts, select a saved disposable Peaceful superflat
 world and provide test-device presence publication and cleanup. The relay
-rechecks admission before joining the Wii U world and every 15 seconds.
+rechecks admission before joining the Wii U world and every 10 seconds.
+It starts the host probe only for an admitted guest whose registered
+public endpoint was returned by the matchmaking service.
 Run `go test ./internal/relay -run TestSwitchHostTrialUDP` to exercise
 both directions with a local Switch transport peer and a simulated game
 callback. Harbor displayed the private Quay listing after reopening
