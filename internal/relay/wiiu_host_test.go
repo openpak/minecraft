@@ -41,7 +41,7 @@ func TestWiiUHostCaptureToSwitch(t *testing.T) {
 	}
 	var replies [][]byte
 	guest := &lce.Client{Name: "Guest", SwitchPID: 1 << 45, Send: func(b []byte) { replies = append(replies, b) }}
-	s := wiiUHostSession{seat: SwitchSeat{Host: 1 << 44, Guest: guest.SwitchPID, Send: guest.OnGame}}
+	s := wiiUHostSession{linkedName: guest.Name, seat: SwitchSeat{Host: 1 << 44, Guest: guest.SwitchPID, Send: guest.OnGame}}
 	s.world.Settings = [6]byte{0, 192, 0, 0, 0, 6}
 	var sent []byte
 	s.client.PID, s.client.HostPID = 92, 91
@@ -102,13 +102,16 @@ func TestWiiUHostCaptureToSwitch(t *testing.T) {
 
 func TestSwitchGuestLoginBoundary(t *testing.T) {
 	login := lce.SwitchLogin(1<<45, "Guest")
+	if len(login) != 152 {
+		t.Fatalf("Switch login length %d", len(login))
+	}
 	for i := 0; i < len(login); i++ {
-		if _, err := walk.NextGuest(login[:i], walk.Switch); err != walk.ErrShort {
+		if _, err := walk.Next(login[:i], walk.Switch); err != walk.ErrShort {
 			t.Fatalf("prefix %d: %v", i, err)
 		}
 	}
 	raw := append(login, 0xe2, 0)
-	p, err := walk.NextGuest(raw, walk.Switch)
+	p, err := walk.Next(raw, walk.Switch)
 	if err != nil || len(p.Raw) != len(login) || len(p.UIDs) != 2 {
 		t.Fatal("login consumed the following keepalive")
 	}
@@ -139,5 +142,73 @@ func TestSwitchFlatSeat(t *testing.T) {
 	g.Buffer = hex.EncodeToString(b)
 	if g.acceptsSeat(91, true) {
 		t.Fatal("wrong Wii U version accepted")
+	}
+}
+
+func TestLiveSwitchGreeting(t *testing.T) {
+	const guest = uint64(1<<44 | 2)
+	s := wiiUHostSession{linkedName: "Linked", seat: SwitchSeat{Guest: guest}}
+	sent := 0
+	s.client.Send = func([]byte) { sent++ }
+	b := make([]byte, 857)
+	b[0], b[1] = 0xfe, 1
+	copy(b[137:], "Ignored")
+	binary.LittleEndian.PutUint64(b[25:], 2)
+	if s.guest(b) == nil {
+		t.Fatal("wrong guest")
+	}
+	binary.LittleEndian.PutUint64(b[25:], guest)
+	if s.guest(b[:856]) == nil {
+		t.Fatal("short greeting")
+	}
+	b[1] = 2
+	if s.guest(b) == nil {
+		t.Fatal("multiple guests")
+	}
+	b[1] = 1
+	if err := s.guest(b); err != nil || sent != 1 || s.client.Name != "Linked" {
+		t.Fatal("paired greeting", err)
+	}
+}
+
+func TestSwitchPreLoginFriendIdentity(t *testing.T) {
+	const host = 0x1234bcde5678
+	s := wiiUHostSession{asked: true, seat: SwitchSeat{Host: host}}
+	raw := binary.BigEndian.AppendUint16([]byte{2}, walk.WiiU.NetVersion())
+	raw = append(raw, 0, 1, 0, 'X', 0, 0, 0, 0, 0, 1)
+	raw = append(raw, 9)
+	raw = append(raw, make([]byte, 19+28)...)
+	p, err := walk.Next(raw, walk.WiiU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.toGuest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := walk.Next(out, walk.Switch)
+	if err != nil || len(q.Raw) != 103 || len(q.UIDs) != 1 || q.UIDs[0] != 43 {
+		t.Fatal("pre-login layout", err)
+	}
+	for k, c := range "00001234bcde5678" {
+		if binary.BigEndian.Uint16(out[5+k*2:]) != uint16(c) {
+			t.Fatal("missing host friend account")
+		}
+	}
+	if binary.LittleEndian.Uint64(out[59:]) != host || out[67] != 1 {
+		t.Fatal("host UID")
+	}
+}
+
+func TestSwitchGuestExit(t *testing.T) {
+	var sent []byte
+	s := wiiUHostSession{}
+	s.stats.InWorld = true
+	s.client.Send = func(b []byte) { sent = append(sent, b[2:]...) }
+	if err := s.stream(0, []byte{0xcd, 0, 0, 0, 0, 0xff, 0, 0}); err != nil || s.left {
+		t.Fatal("partial disconnect", err)
+	}
+	if err := s.stream(0, []byte{0, 0, 0xe2, 0}); err != nil || !s.left || len(sent) != 10 || sent[0] != 0xcd || sent[5] != 0xff {
+		t.Fatal("disconnect boundary", err)
 	}
 }

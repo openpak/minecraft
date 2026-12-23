@@ -89,3 +89,21 @@ func TestSwitchResponseAckAtEnd(t *testing.T) {
 		t.Fatal("wrong Switch station acknowledgement")
 	}
 }
+
+func TestSwitchHostReturnsGuestLocation(t *testing.T) {
+	var response []byte
+	h := NewSwitchHost(nil, netip.MustParseAddrPort("192.0.2.1:22970"), 1, 2, func(_ netip.AddrPort, _ Header, _ [8]byte, m []Message) { response = m[0].Payload })
+	loc := Loc{Addr: netip.MustParseAddrPort("192.0.2.2:30000"), PID: 2}
+	req := connRequest{DestPID: 1, Public: loc, Private: loc, Version: 8}
+	data := req.marshal()
+	data[17+23] = 30
+	p := &Peer{h: h, Addr: loc.Addr}
+	p.stationMsg(data)
+	if got := p.stations(); len(got) != 144 || got[72+23] != 30 || got[142] != 1 {
+		t.Fatal("Switch guest station changed")
+	}
+	p.stationMsg(connResponse(8, 1, 1, 44))
+	if len(response) != 840 || response[3] != 4 || binary.BigEndian.Uint32(response[836:]) != p.ourAck+1 {
+		t.Fatal("Switch response format")
+	}
+}

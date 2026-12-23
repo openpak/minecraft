@@ -153,10 +153,12 @@ Switch world. Both clients saw the guest mine and the host replace the
 same block on both visits. Two earlier attempts in another session
 timed out before gameplay.
 
-For the opposite direction, the internal [Wii U host trial](docs/session-mapping.md#wii-u-host-with-a-simulated-switch-guest)
-uses a simulated Switch guest. A Quay superflat world delivered all
-400 columns during the trial. Normal survival terrain can contain
-unsupported block IDs and secondary layers. The experimental
+For the opposite direction, run [the paired Switch client trial](docs/session-mapping.md#paired-switch-client-trial)
+with `minecraft pairwiiu -gathering ID` on a trusted bridge. A Harbor
+guest joined a Quay host, mined and placed blocks, and rejoined after a
+save and reload. Only the tested Peaceful superflat fixture is eligible.
+Normal survival terrain can contain unsupported block IDs and secondary
+layers. The experimental
 `relay.SwitchHostTrial` reserves a private Switch gathering on
 `/internal/minecraft/host` and binds one UDP port in 22970–22979.
 The caller must validate both accounts, select a saved disposable Peaceful superflat
@@ -166,7 +168,6 @@ It starts the host probe only for an admitted guest whose registered
 public endpoint was returned by the matchmaking service.
 Run `go test ./internal/relay -run TestSwitchHostTrialUDP` to exercise
 both directions with a local Switch transport peer and a simulated game
-callback. Harbor displayed the private Quay listing after reopening
-Play Game, then returned 2618-0521 before entering the world. The
+callback. The
 trial drops the reservation when a previously admitted guest leaves,
 including a disconnect during connection setup.

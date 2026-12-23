@@ -320,9 +320,14 @@ a specific gathering, a matching owner and host, an open eight-seat
 world and one current participant. It checks the host again after joining.
 The Switch guest submits reliable game messages via `SwitchSeat.Incoming`.
 Closing that channel ends the session. A single event loop owns the UID
-map and the three fragment buffers. The login request has a 44-byte tail
-in both editions. The Switch host reply has a 46-byte tail. Use
-`walk.NextGuest` for the request. The synthesized FF roster is provisional.
+map and the three fragment buffers. Both Switch login directions have a 46-byte
+tail. Wii U uses 44 bytes. A 174-byte Switch login can precede a
+two-byte position acknowledgement and a 34-byte movement packet.
+The 857-byte FE identifies the guest by the little-endian account at
+offset 25. Each 224-byte FF roster slot has the same account at offsets
+16 and 32. The pre-login string is the host account formatted as 16
+hexadecimal UTF-16BE characters. A Wii U display name in that field
+causes Switch Edition to reject even a confirmed friend.
 
 The default Quay superflat test used byte C9 at offset 195 on creation
 and 88 on reload at Peaceful difficulty. The caller must explicitly
@@ -373,6 +378,24 @@ gameplay. The transport tests use both active and passive guests.
 A Switch station response may be 840 bytes long, with the acknowledgement
 ID in the last four bytes.
 
-On 2026-12-23 Harbor 1.0.17 displayed the private Quay world, fetched the
-host details and joined matchmaking. Error 2618-0521 occurred before world
-entry. The preview showed Peaceful but still described the level as Normal.
+For the command, set MINECRAFT_TEST_HOST and MINECRAFT_TEST_GUEST to
+the linked Wii U host and Switch guest core account IDs. Supply
+MINECRAFT_RESOLVE_URL and MINECRAFT_RESOLVE_KEY for Wii U identity lookup.
+Use MINECRAFT_LCE_TMPL_DIR for the private template directory. Keep
+MC_WIIU_BIND on a specific relay IPv4 interface with a free local UDP
+port. Configure the station, listener and bridge keys as above.
+The command resolves both PIDs itself. Connect both games online, enable
+Online Game on Wii U and run `minecraft pairwiiu -gathering ID` with the
+current Wii U gathering ID. Reopen Play Game on Switch and select Join.
+Each run covers one guest session with a five-minute deadline including
+discovery. Run again for a rejoin. A reloaded host gets a new ID.
+
+On 2026-12-23 Harbor 1.0.17 and Quay Wii U Edition v688 exchanged block
+changes in both directions. The Switch guest mined, collected and placed
+dirt. The guest rejoined the running world and joined after a save and
+reload. Each completed run received 400 columns. The command rejected the
+stale gathering and completed with 544 packets against the current one.
+The host returned to one participant after exit. The preview showed
+Peaceful but described the level as Normal. A saved guest at zero health
+respawned on Wii U but lost the Switch connection and had to rejoin.
+General discovery, extended play and normal terrain remain unverified.

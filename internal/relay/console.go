@@ -297,7 +297,7 @@ func (cj ConsoleJoin) run(ctx context.Context, seat *SwitchSeat) (ConsoleResult,
 	mu.Unlock()
 	log.Info("mesh up", "after", res.Meshed.Round(time.Millisecond).String())
 	if seat != nil {
-		s := wiiUHostSession{seat: *seat}
+		s := wiiUHostSession{seat: *seat, linkedName: name}
 		s.client.Send = j.SendGame
 		s.client.PID = cj.PID
 		s.client.HostPID = jr.HostPID

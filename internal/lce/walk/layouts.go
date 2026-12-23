@@ -186,7 +186,7 @@ func items(r *rd, n int) {
 	}
 }
 
-func guestLogin(r *rd) {
+func login(r *rd) {
 	r.skip(4)
 	r.str()
 	r.str()
@@ -194,10 +194,7 @@ func guestLogin(r *rd) {
 	r.uid()
 	r.uid()
 	r.skip(1 + 4 + 1 + 4 + 1 + 4 + 4 + 2 + 8 + 2 + 1 + 12)
-}
 
-func login(r *rd) {
-	guestLogin(r)
 	if r.d == Switch {
 		r.skip(2)
 	}

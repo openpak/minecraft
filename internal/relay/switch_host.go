@@ -178,13 +178,14 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	var done chan struct{}
+	var joinedResult ConsoleResult
 	defer func() {
 		cancel()
 		if done != nil {
 			<-done
+			result = joinedResult
 		}
 	}()
-	var joinedResult ConsoleResult
 	var joinErr error
 	admitted := false
 	for {

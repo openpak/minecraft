@@ -145,6 +145,7 @@ type stream struct {
 
 // Peer is one joiner.
 type Peer struct {
+	switchLocation     []byte
 	h                  *Host
 	Addr               netip.AddrPort
 	req                connRequest // the joiner's connection request
@@ -415,6 +416,11 @@ func (p *Peer) stationMsg(pl []byte) {
 		} else if r.Public.PID>>32 != 0 || r.Private.PID>>32 != 0 || r.DestPID>>32 != 0 {
 			return
 		}
+		if h.switchGuest != 0 {
+			// Keep the guest's complete station pair, including its own SID
+			// and NAT flags, when describing that guest back to the console.
+			p.switchLocation = append([]byte(nil), pl[17:17+2*locLen]...)
+		}
 		p.req, p.haveReq = r, true
 		h.Log.Info("pia: connection request", "peer", p.Addr.String(), "conn", r.ConnID, "version", r.Version, "pid", r.Public.PID, "dest_pid", r.DestPID, "public", r.Public.Addr.String(), "private", r.Private.Addr.String())
 		p.emit(p.station(stationAck(r.AckID)))
@@ -436,7 +442,15 @@ func (p *Peer) stationMsg(pl []byte) {
 		if !p.respSent {
 			h.Log.Info("pia: connection response", "peer", p.Addr.String())
 			p.respSent = true
-			p.emit(p.station(connResponse(p.req.Version, p.req.Public.PID, p.req.Public.CID, p.ourAck+1)))
+			response := connResponse(p.req.Version, p.req.Public.PID, p.req.Public.CID, p.ourAck+1)
+			if h.switchGuest != 0 {
+				extended := make([]byte, 840)
+				copy(extended, response[:251])
+				extended[3] = 4
+				copy(extended[836:], response[251:])
+				response = extended
+			}
+			p.emit(p.station(response))
 		}
 	}
 }
@@ -456,6 +470,9 @@ func station(pub, priv Loc, idx uint8) []byte {
 func (p *Peer) stations() []byte {
 	h := p.h
 	b := station(h.pub(), h.priv(), 0)
+	if len(p.switchLocation) == 2*locLen {
+		return append(append(b, p.switchLocation...), 1, 0)
+	}
 	return append(b, station(p.req.Public, p.req.Private, 1)...)
 }
 
@@ -472,6 +489,9 @@ func (p *Peer) sessionMsg(pl []byte) {
 	p.connected = true
 	h.Log.Info("pia: mesh join", "peer", p.Addr.String())
 	resp := append([]byte{2, 2, 0, 1, 1, 0, 2, 0}, meshHeader...)
+	if h.switchGuest != 0 {
+		resp[15] = 0
+	}
 	resp = append(resp, p.stations()...)
 	resp = binary.BigEndian.AppendUint32(resp, p.ourAck+2)
 	ping := make([]byte, 16)

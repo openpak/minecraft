@@ -23,6 +23,7 @@ type SwitchSeat struct {
 }
 
 type wiiUHostSession struct {
+	linkedName    string
 	seat          SwitchSeat
 	client        lce.Client
 	world         walk.WiiUHostToSwitch
@@ -30,14 +31,15 @@ type wiiUHostSession struct {
 	stats         lce.ClientStats
 	guestID       [32]byte
 	asked, logged bool
+	left          bool
 }
 
 func (s *wiiUHostSession) guest(b []byte) error {
 	if s.client.Name == "" {
-		if len(b) != 257 || b[0] != 0xfe || binary.LittleEndian.Uint32(b[1:]) != 1 || binary.LittleEndian.Uint32(b[5:]) != 1 {
-			return errors.New("expected single Switch guest")
+		if len(b) != 857 || b[0] != 0xfe || binary.LittleEndian.Uint32(b[1:]) != 1 || binary.LittleEndian.Uint64(b[25:]) != s.seat.Guest {
+			return errors.New("expected paired single Switch guest")
 		}
-		name := switchName(b[137:153])
+		name := s.linkedName
 		if name == "" {
 			return errors.New("empty Switch name")
 		}
@@ -67,10 +69,13 @@ func (s *wiiUHostSession) host(b []byte) error {
 		roster := make([]byte, 1793)
 		roster[0] = 0xff
 		id := lce.SwitchUID(s.seat.Host)
+		id[24] = 0x61 // Host roster flags differ from the pre-login UID.
 		copy(roster[1:], id[:])
 		copy(roster[225:], s.guestID[:])
-		binary.LittleEndian.PutUint64(roster[17:], s.seat.Host)
-		binary.LittleEndian.PutUint64(roster[241:], s.seat.Guest)
+		// The station PID also follows each 32-byte player UID.
+		binary.LittleEndian.PutUint64(roster[33:], s.seat.Host)
+		binary.LittleEndian.PutUint64(roster[257:], s.seat.Guest)
+		roster[222], roster[445] = 16, 1
 		copy(roster[41:], s.stats.HostName)
 		copy(roster[265:], s.client.Name)
 		s.stats.HostHello = true
@@ -96,7 +101,7 @@ func (s *wiiUHostSession) stream(ch int, fragment []byte) error {
 		var p walk.Packet
 		var err error
 		if ch == 0 {
-			p, err = walk.NextGuest(b, walk.Switch)
+			p, err = walk.Next(b, walk.Switch)
 		} else {
 			p, err = walk.Next(b, walk.WiiU)
 		}
@@ -123,6 +128,9 @@ func (s *wiiUHostSession) stream(ch int, fragment []byte) error {
 			n := min(len(out), 5120)
 			send(append([]byte{0, channel}, out[:n]...))
 			out = out[n:]
+		}
+		if s.left {
+			return nil
 		}
 		b = b[len(p.Raw):]
 	}
@@ -154,7 +162,10 @@ func (s *wiiUHostSession) toHost(p walk.Packet) ([]byte, error) {
 		return login, nil
 	case 0xe2:
 		return p.Raw, nil
-	case 0x87, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x12, 0x89, 0xe0, 0xe5, 0xe9:
+	case 0xff:
+		s.left = true
+		return p.Raw, nil
+	case 0xcd, 0x87, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x12, 0x89, 0xe0, 0xe5, 0xe9:
 		if !s.stats.InWorld {
 			return nil, walk.ErrBad
 		}
@@ -190,6 +201,18 @@ func (s *wiiUHostSession) toGuest(p walk.Packet) ([]byte, error) {
 	s.stats.Packets++
 	switch p.ID {
 	case 2:
+		// Switch checks the host account as a UTF-16 hexadecimal string.
+		// Wii U supplies a display name in the same position.
+		off := 5 + 2*int(binary.BigEndian.Uint16(out[3:]))
+		if off+6 != p.UIDs[0] || off > len(out) {
+			return nil, walk.ErrBad
+		}
+		header := append([]byte(nil), out[:3]...)
+		header = binary.BigEndian.AppendUint16(header, 16)
+		for _, c := range fmt.Sprintf("%016x", s.seat.Host) {
+			header = binary.BigEndian.AppendUint16(header, uint16(c))
+		}
+		out = append(header, out[off:]...)
 		s.stats.PreLogin = true
 	case 1:
 		s.stats.Login = true
@@ -230,6 +253,9 @@ func (s *wiiUHostSession) run(ctx context.Context, done <-chan struct{}, host <-
 			}
 			if err := s.guest(b); err != nil {
 				return err
+			}
+			if s.left {
+				return nil
 			}
 			guestIdle.Reset(20 * time.Second)
 		case b := <-host:
