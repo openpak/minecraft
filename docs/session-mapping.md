@@ -476,7 +476,9 @@ guest sound events (`3E`) and host global entity events (`47`).
 In the other direction a diagnostic guest joined a Switch host with zero
 health. The host sent a 79-byte respawn followed by position and restored
 health to 20. The converted login and respawn parsed as complete Wii U
-packets with level 4. A Wii U guest still needs a live respawn test.
+packets with level 4. In live trials a Quay guest respawned after drowning
+on v0.4.17 and twice in a Switch superflat world on v0.4.18. The guest
+continued mining and placing blocks in both sessions.
 
 ### Switch host with direct friends
 
@@ -498,6 +500,15 @@ before attempting a Switch reservation. Missing or stale data denies
 admission. Switch still checks access and capacity. Occupancy withdraws
 the listing without ending play. Interrupt normally to stop discovery.
 Wii U hosts still require a configured Switch guest.
+
+On 2026-12-23, v0.4.22 listed a Harbor 1.0.17 Easy survival world for
+a Quay v688 friend without a configured guest. Quay joined from the
+Join tab, mined dirt and placed it elsewhere. Harbor showed both players.
+The relay returned `busy` to a drain request during gameplay. When the
+guest left, the watcher listed the same world again. The Join tab was
+initially empty. Reopening it after about 30 seconds showed the new listing.
+Quay rejoined at full health with the edit intact. Both sessions reached
+position acknowledgement and ended through the guest menu.
 
 ### Automatic paired discovery
 
