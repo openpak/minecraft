@@ -20,12 +20,13 @@ import (
 // pairWiiU serves one private Switch guest for one saved Wii U test world.
 func pairWiiU(args []string) error {
 	fs := flag.NewFlagSet("pairwiiu", flag.ContinueOnError)
+	watch := fs.Bool("watch", false, "follow the paired Wii U host across saves and rejoins")
 	gid := fs.Uint64("gathering", 0, "Wii U saved Peaceful superflat gathering")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *gid == 0 || *gid > 1<<32-1 || fs.NArg() != 0 {
-		return errors.New("specify one valid Wii U -gathering ID")
+	if *watch == (*gid != 0) || *gid > 1<<32-1 || fs.NArg() != 0 {
+		return errors.New("specify either -watch or a valid Wii U -gathering ID")
 	}
 	get := os.Getenv
 	host, guest := get("MINECRAFT_TEST_HOST"), get("MINECRAFT_TEST_GUEST")
@@ -44,30 +45,65 @@ func pairWiiU(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	w := directory.WiiU{ResolveURL: get("MINECRAFT_RESOLVE_URL"), ResolveKey: get("MINECRAFT_RESOLVE_KEY")}
-	hp, err := w.ResolveAccount(ctx, host)
-	if err != nil {
-		return errors.New("host Wii U identity unavailable")
+	if !*watch {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
 	}
-	gp, err := w.ResolveAccount(ctx, guest)
-	if err != nil || hp == gp {
-		return errors.New("distinct guest Wii U identity unavailable")
+	run := func(ctx context.Context) error {
+		w := directory.WiiU{ResolveURL: get("MINECRAFT_RESOLVE_URL"), ResolveKey: get("MINECRAFT_RESOLVE_KEY")}
+		hp, err := w.ResolveAccount(ctx, host)
+		if err != nil {
+			return errors.New("host Wii U identity unavailable")
+		}
+		gp, err := w.ResolveAccount(ctx, guest)
+		if err != nil || hp == gp {
+			return errors.New("distinct guest Wii U identity unavailable")
+		}
+		trial := relay.SwitchHostTrial{
+			Console: relay.ConsoleJoin{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Nex: relay.Nex{URL: get("MINECRAFT_NEX_URL"), Key: get("MINECRAFT_INTERNAL_KEY")}, Gathering: uint32(*gid), PID: gp, Bind: local.String(), Public: public.Addr()},
+			Bind:    local.Addr(), WiiUHost: hp, HostAccount: host, GuestAccount: guest,
+			URL: "http://127.0.0.1:22312", Key: get("MC_SWITCH_BRIDGE_KEY"),
+		}
+		trial.UseLocalListing(get("NX_INTERNAL_KEY"))
+		if *watch {
+			worlds, err := trial.Console.Nex.Gatherings(ctx)
+			if err != nil {
+				return errors.New("Wii U directory unavailable")
+			}
+			trial.Console.Gathering = relay.PairedWiiUWorld(worlds, hp)
+			if trial.Console.Gathering == 0 {
+				return nil
+			}
+		}
+		res, err := trial.Run(ctx)
+		fmt.Printf("world=%t packets=%d columns=%d\n", res.InWorld, res.Packets, res.Chunks)
+		if err != nil {
+			return fmt.Errorf("paired Wii U trial: %w", err)
+		}
+		if !res.InWorld || res.Chunks == 0 {
+			return errors.New("guest left before terrain delivery")
+		}
+		return nil
 	}
-	trial := relay.SwitchHostTrial{
-		Console: relay.ConsoleJoin{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Nex: relay.Nex{URL: get("MINECRAFT_NEX_URL"), Key: get("MINECRAFT_INTERNAL_KEY")}, Gathering: uint32(*gid), PID: gp, Bind: local.String(), Public: public.Addr()},
-		Bind:    local.Addr(), WiiUHost: hp, HostAccount: host, GuestAccount: guest,
-		URL: "http://127.0.0.1:22312", Key: get("MC_SWITCH_BRIDGE_KEY"),
+	if !*watch {
+		return run(ctx)
 	}
-	trial.UseLocalListing(get("NX_INTERNAL_KEY"))
-	res, err := trial.Run(ctx)
-	fmt.Printf("world=%t packets=%d columns=%d\n", res.InWorld, res.Packets, res.Chunks)
-	if err != nil {
-		return fmt.Errorf("paired Wii U trial: %w", err)
-	}
-	if !res.InWorld || res.Chunks == 0 {
-		return errors.New("guest left before terrain delivery")
+	return watchWiiU(ctx, run, 5*time.Second)
+}
+
+// Each pass completes withdrawal and seat release before selecting a world
+// again. Resolve both identities afresh, including after a host reload.
+func watchWiiU(ctx context.Context, run func(context.Context) error, interval time.Duration) error {
+	for ctx.Err() == nil {
+		if err := run(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("paired Wii U session ended, retrying")
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(interval):
+		}
 	}
 	return nil
 }

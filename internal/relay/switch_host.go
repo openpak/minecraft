@@ -39,6 +39,26 @@ type SwitchHostTrial struct {
 	Withdraw                            func(context.Context, SwitchListing) error
 }
 
+// PairedWiiUWorld requires one unambiguous host and the saved Peaceful
+// superflat settings. Do not select the first room from a stale roster.
+func PairedWiiUWorld(worlds []Gathering, host uint32) uint32 {
+	var id uint32
+	for _, g := range worlds {
+		if g.HostPID != uint64(host) {
+			continue
+		}
+		if id != 0 || host == 0 || g.Gathering == 0 || !g.acceptsSeat(host, true) {
+			return 0
+		}
+		data, err := hex.DecodeString(g.Buffer)
+		if err != nil || len(data) != 212 || data[194] != 0x3e || data[195] != 0x88 {
+			return 0
+		}
+		id = g.Gathering
+	}
+	return id
+}
+
 func (s SwitchHostTrial) Run(ctx context.Context) (result ConsoleResult, err error) {
 	cj := s.Console
 	if cj.Gathering == 0 || cj.PID == 0 || s.WiiUHost == 0 || cj.PID == s.WiiUHost || !cj.Public.Is4() || cj.Public.IsUnspecified() || s.URL == "" || s.Key == "" || s.HostAccount == "" || s.GuestAccount == "" || s.HostAccount == s.GuestAccount || s.Publish == nil || s.Withdraw == nil || (s.Bind.IsValid() && !s.Bind.Is4()) {
@@ -48,26 +68,18 @@ func (s SwitchHostTrial) Run(ctx context.Context) (result ConsoleResult, err err
 	if err != nil {
 		return result, err
 	}
-	for _, g := range worlds {
-		if g.Gathering != cj.Gathering || !g.acceptsSeat(s.WiiUHost, true) {
-			continue
-		}
-		// Only the saved Peaceful superflat fixture matches this preview.
-		data, err := hex.DecodeString(g.Buffer)
-		if err != nil || len(data) != 212 || data[194] != 0x3e || data[195] != 0x88 {
-			continue
-		}
-		for port := 22970; port <= 22979; port++ {
-			conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: s.Bind.AsSlice(), Port: port})
-			if err != nil {
-				continue
-			}
-			defer conn.Close()
-			return s.serve(ctx, conn, cj.RunSwitch, 10*time.Second)
-		}
-		return result, errors.New("no available Switch bridge port")
+	if PairedWiiUWorld(worlds, s.WiiUHost) != cj.Gathering {
+		return result, errors.New("Wii U trial world unavailable")
 	}
-	return result, errors.New("Wii U trial world unavailable")
+	for port := 22970; port <= 22979; port++ {
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: s.Bind.AsSlice(), Port: port})
+		if err != nil {
+			continue
+		}
+		defer conn.Close()
+		return s.serve(ctx, conn, cj.RunSwitch, 10*time.Second)
+	}
+	return result, errors.New("no available Switch bridge port")
 }
 
 func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func(context.Context, SwitchSeat) (ConsoleResult, error), interval time.Duration) (result ConsoleResult, err error) {
@@ -154,7 +166,17 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 		return result, err
 	}
 	var probed netip.AddrPort
+	var done chan struct{}
 	renew := func() (bool, error) {
+		// Before the game connection starts, no station is monitoring
+		// the source world. Withdraw promptly when it closes or fills.
+		if done == nil && s.Console.Nex.URL != "" {
+			worlds, e := s.Console.Nex.Gatherings(ctx)
+			if e != nil || PairedWiiUWorld(worlds, s.WiiUHost) != s.Console.Gathering {
+				return false, errors.New("Wii U listing expired")
+			}
+		}
+
 		b, err := api.reservation(ctx, http.MethodPut, "host", body)
 		if err != nil {
 			return false, err
@@ -177,7 +199,6 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	var done chan struct{}
 	var joinedResult ConsoleResult
 	defer func() {
 		cancel()

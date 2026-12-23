@@ -229,7 +229,19 @@ channel 2 stream (`game_h2j_ch0002.bin`). Run
 The offline encoder writes full-height Switch columns and compares
 decoded block states, lighting and biomes to the Wii U input. It reports
 layered tiles and IDs above 255 separately. Neither can be represented
-faithfully by the current encoder. This test does not advertise a Wii U
+faithfully by the current Switch encoder.
+
+Run `go test -v ./internal/lce/walk -run TestWiiULayeredCapture` to
+exercise both Wii U layers independently of the Switch format.
+`lcechunk.UnpackLayers` reads modes 7 and 9 as a shared palette with two
+sets of three or four bit planes. Mode 15 contains two raw arrays.
+`LayeredColumn.Pack` writes active secondary states using mode 15.
+Uniform states above 0x0fff require a palette because the mode occupies
+the high nibble of the tile entry. The 400-column Wii U sample retained
+all states, lights and biomes on a Wii U round trip. It contained 989
+secondary states in 49 columns. All 49 also contained extended IDs.
+Another 110 columns had extended IDs alone, leaving 241 that passed
+the Switch conversion check. This test does not advertise a Wii U
 host or handle a live Switch guest.
 
 ### Switch entity data
@@ -390,6 +402,17 @@ current Wii U gathering ID. Reopen Play Game on Switch and select Join.
 Each run covers one guest session with a five-minute deadline including
 discovery. Run again for a rejoin. A reloaded host gets a new ID.
 
+For automatic rediscovery use `minecraft pairwiiu -watch` instead of
+selecting a gathering. Start one process per pair on the trusted bridge.
+Between sessions the command resolves both accounts and polls the Wii U
+listener every five seconds. It requires a single open solo world for the
+configured host with the saved Peaceful superflat flags. A second listing
+for that host prevents selection. The watch checks the source again
+before renewing an unoccupied listing. When a session ends, it releases
+the reservation and withdraws presence before selecting another world.
+Watch mode has no five-minute limit. Idle and admission checks remain
+active. Stop it with SIGINT or SIGTERM.
+
 On 2026-12-23 Harbor 1.0.17 and Quay Wii U Edition v688 exchanged block
 changes in both directions. The Switch guest mined, collected and placed
 dirt. The guest rejoined the running world and joined after a save and
@@ -399,3 +422,10 @@ The host returned to one participant after exit. The preview showed
 Peaceful but described the level as Normal. A saved guest at zero health
 respawned on Wii U but lost the Switch connection and had to rejoin.
 General discovery, extended play and normal terrain remain unverified.
+
+On 2026-12-23 the watch found a newly opened Quay world. Both clients
+showed a Wii U block break after five minutes. A second watch process
+served two successive visits to one gathering, withdrew the listing
+when Quay closed it and accepted the same guest on a new gathering
+after a save and reload. The process stayed running across all three
+visits. Harbor sometimes needed Play Game reopened to refresh Join.

@@ -524,3 +524,64 @@ func TestWiiUBatchToSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestWiiULayeredCapture(t *testing.T) {
+	dir := os.Getenv("MC_CAPTURE_DIR")
+	if dir == "" {
+		t.Skip("set MC_CAPTURE_DIR for Wii U host replay")
+	}
+	stream, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch0002.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, _, err := Walk(stream, WiiU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, layered, secondary, extended := 0, 0, 0, 0
+	for _, p := range packets {
+		if p.ID != 0x33 || p.Raw[1] != 1 || p.Raw[12] != 15 || p.Raw[13] != 255 || p.Raw[14] != 15 {
+			continue
+		}
+		end := 19 + int(binary.BigEndian.Uint32(p.Raw[15:])&0x3fffffff)
+		c, err := lcechunk.UnpackLayers(p.Raw[19:end])
+		if err != nil {
+			t.Fatalf("column %d: %v", columns, err)
+		}
+		back, err := lcechunk.UnpackLayers(c.Pack())
+		if err != nil || *back != *c {
+			t.Fatalf("column %d lost states: %v", columns, err)
+		}
+		active, high := false, false
+		for i, v := range c.Secondary {
+			if v != 0 {
+				active = true
+				secondary++
+			}
+			if c.Primary.Block[i] > 4095 {
+				high = true
+			}
+		}
+		_, err = WiiUTerrainToSwitch(p)
+		if active {
+			layered++
+			if !errors.Is(err, lcechunk.ErrLayeredTile) {
+				t.Fatal("lost layer guard", err)
+			}
+		} else if high {
+			if !errors.Is(err, lcechunk.ErrSwitchBlockRange) {
+				t.Fatal("lost range guard", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if high {
+			extended++
+		}
+		columns++
+	}
+	if columns == 0 {
+		t.Fatal("no columns")
+	}
+	t.Logf("%d columns round-tripped, %d layered, %d secondary states, %d with extended IDs including layered columns", columns, layered, secondary, extended)
+}

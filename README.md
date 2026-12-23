@@ -154,7 +154,10 @@ same block on both visits. Two earlier attempts in another session
 timed out before gameplay.
 
 For the opposite direction, run [the paired Switch client trial](docs/session-mapping.md#paired-switch-client-trial)
-with `minecraft pairwiiu -gathering ID` on a trusted bridge. A Harbor
+with `minecraft pairwiiu -gathering ID` on a trusted bridge. Use
+`minecraft pairwiiu -watch` for repeated joins without a fixed deadline.
+The watch checks the configured pair every five seconds between sessions.
+Stop it with SIGINT or SIGTERM. A Harbor
 guest joined a Quay host, mined and placed blocks, and rejoined after a
 save and reload. Only the tested Peaceful superflat fixture is eligible.
 Normal survival terrain can contain unsupported block IDs and secondary
@@ -168,6 +171,5 @@ It starts the host probe only for an admitted guest whose registered
 public endpoint was returned by the matchmaking service.
 Run `go test ./internal/relay -run TestSwitchHostTrialUDP` to exercise
 both directions with a local Switch transport peer and a simulated game
-callback. The
-trial drops the reservation when a previously admitted guest leaves,
+callback. The trial drops the reservation when a previously admitted guest leaves,
 including a disconnect during connection setup.

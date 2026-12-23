@@ -6,7 +6,7 @@
 //	            16 x u8 section page count, then the pages. A section (16 high) is a 128-byte index of 64 u16 LE tile entries
 //	            (4x4x4 voxels; entry = mode<<12 | offset in 4-byte units) followed by the tile data, padded to whole pages.
 //	            Voxel value = block id<<4 | data. Mode 0 uniform (the entry itself is the value), 2/4/6 = 1/2/3 bit planes with a
-//	            2/4/8-entry u16 palette (first-use order, 0xFFFF fill), 14 = 64 raw u16. Order everywhere: x slowest, z, y fastest.
+//	            2/4/8-entry u16 palette (first-use order, 0xFFFF fill), 14 = 64 raw u16. Modes 7 and 9 share a palette across two sets of bit planes, 15 stores two raw arrays. Order everywhere: x slowest, z, y fastest.
 //	block light two stores, then sky light two stores (lower and upper 128 layers): a 128-byte layer index (0x80 all zero layer,
 //	            0x81 all 0xFF layer, else a page number) and the 128-byte pages (16x16 nibbles, x slowest, low nibble first)
 //	biomes      256 bytes, z*16+x
@@ -40,32 +40,55 @@ type Column struct {
 
 // Unpack decodes the compressed payload of a chunk packet (the bytes after the size word).
 func Unpack(comp []byte) (*Column, error) {
-	zr, err := zlib.NewReader(bytes.NewReader(comp))
-	if err != nil {
-		return nil, err
-	}
-	rle, err := io.ReadAll(zr)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := unrle(rle)
+	raw, err := unrleAll(comp)
 	if err != nil {
 		return nil, err
 	}
 	return Parse(raw)
 }
 
+// LayeredColumn retains both Wii U states at each voxel. Switch Edition
+// cannot encode a populated secondary layer in its single ID array.
+type LayeredColumn struct {
+	Primary   Column
+	Secondary [Voxels]uint16
+}
+
+// UnpackLayers preserves the secondary states for compatibility analysis.
+func UnpackLayers(comp []byte) (*LayeredColumn, error) {
+	raw, err := unrleAll(comp)
+	if err != nil {
+		return nil, err
+	}
+	out := new(LayeredColumn)
+	if err := parse(raw, &out.Primary, &out.Secondary); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Pack encodes c into the compressed payload of a chunk packet.
 func Pack(c *Column) []byte {
+	return pack(Serialize(c))
+}
+
+// Pack writes populated secondary tiles in raw mode 15.
+func (c *LayeredColumn) Pack() []byte {
+	return pack(serialize(&c.Primary, &c.Secondary))
+}
+
+func pack(raw []byte) []byte {
 	var out bytes.Buffer
 	zw, _ := zlib.NewWriterLevel(&out, zlib.DefaultCompression)
-	zw.Write(rle(Serialize(c)))
+	zw.Write(rle(raw))
 	zw.Close()
 	return out.Bytes()
 }
 
+const maxColumnBytes = 1 << 22
+
 func unrle(z []byte) ([]byte, error) {
-	return unrleLimit(z, 1<<22)
+	return unrleLimit(z, maxColumnBytes)
 }
 
 func unrleLimit(z []byte, limit int) ([]byte, error) {
@@ -137,12 +160,19 @@ var modeSize = map[int]int{2: 12, 4: 24, 6: 40, 8: 64, 14: 128}
 // Parse decodes the unpacked (run-length expanded) column.
 func Parse(raw []byte) (*Column, error) {
 	c := new(Column)
+	if err := parse(raw, c, nil); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func parse(raw []byte, c *Column, secondary *[Voxels]uint16) error {
 	if len(raw) < 60+256 {
-		return nil, errors.New("lcechunk: short column")
+		return errors.New("lcechunk: short column")
 	}
 	body := int(binary.BigEndian.Uint32(raw))
-	if 12+body > len(raw) {
-		return nil, errors.New("lcechunk: block part overruns")
+	if body < 48 || 12+body > len(raw) {
+		return errors.New("lcechunk: block part overruns")
 	}
 	var start [16]int
 	var cnt [16]int
@@ -155,85 +185,89 @@ func Parse(raw []byte) (*Column, error) {
 			continue
 		}
 		lo := 0x3c + start[s]*256
-		if lo+cnt[s]*256 > len(raw) {
-			return nil, fmt.Errorf("lcechunk: section %d overruns", s)
+		if lo+cnt[s]*256 > 12+body {
+			return fmt.Errorf("lcechunk: section %d overruns", s)
 		}
-		if err := parseSection(c, s, raw[lo:lo+cnt[s]*256]); err != nil {
-			return nil, err
+		if err := parseSection(c, secondary, s, raw[lo:lo+cnt[s]*256]); err != nil {
+			return err
 		}
 	}
 	pos := 12 + body
 	for i, dst := range []*[Voxels]uint8{&c.BlockLight, &c.BlockLight, &c.SkyLight, &c.SkyLight} {
 		n, err := parseLight(raw[pos:], dst, (i%2)*128)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		pos += n
 	}
 	if len(raw)-pos != 256 {
-		return nil, fmt.Errorf("lcechunk: %d bytes after the light stores, want 256 biome bytes", len(raw)-pos)
+		return fmt.Errorf("lcechunk: %d bytes after the light stores, want 256 biome bytes", len(raw)-pos)
 	}
 	copy(c.Biome[:], raw[pos:])
-	return c, nil
+	return nil
 }
 
 var ErrLayeredTile = errors.New("lcechunk: layered tile requires secondary block support")
 
-func parseSection(c *Column, s int, sec []byte) error {
+func parseSection(c *Column, secondary *[Voxels]uint16, s int, sec []byte) error {
 	for ti := 0; ti < 64; ti++ {
 		e := binary.LittleEndian.Uint16(sec[ti*2:])
 		mode, off := int(e>>12), int(e&0xfff)*4
-		var v [64]uint16
+		var v, extra [64]uint16
 		switch mode {
 		case 0:
 			for i := range v {
 				v[i] = e
 			}
-		case 7, 9:
-			return ErrLayeredTile
 		case 14, 15:
-			// Mode 15 carries a second array of 64 little-endian states.
-			// Only flatten tiles whose entire secondary layer is empty.
-			if mode == 15 {
-				if 128+off+256 > len(sec) {
-					return errors.New("lcechunk: layered tile overruns")
-				}
-				for _, v := range sec[128+off+128 : 128+off+256] {
-					if v != 0 {
-						return ErrLayeredTile
-					}
-				}
-			}
-			if 128+off+128 > len(sec) {
-				return errors.New("lcechunk: tile overruns")
-			}
-			for i := range v {
-				v[i] = binary.LittleEndian.Uint16(sec[128+off+2*i:])
-			}
-		case 2, 4, 6, 8:
-			bits := modeBits[mode]
-			if 128+off+modeSize[mode] > len(sec) {
-				return errors.New("lcechunk: tile overruns")
+			if 128+off+128*(1+mode%2) > len(sec) {
+				return errors.New("lcechunk: raw tile overruns")
 			}
 			t := sec[128+off:]
-			pal := 2 << (bits - 1)
-			planes := t[2*pal:]
 			for i := range v {
-				k := 0
-				for b := 0; b < bits; b++ {
-					k |= int(planes[b*8+i/8]>>(7-i%8)&1) << b
+				v[i] = binary.LittleEndian.Uint16(t[2*i:])
+				if mode == 15 {
+					extra[i] = binary.LittleEndian.Uint16(t[128+2*i:])
 				}
-				v[i] = binary.LittleEndian.Uint16(t[2*k:])
+			}
+		case 2, 4, 6, 7, 8, 9:
+			bits := modeBits[mode&^1]
+			size := modeSize[mode&^1] + (mode%2)*8*bits
+			if 128+off+size > len(sec) {
+				return errors.New("lcechunk: palette tile overruns")
+			}
+			t := sec[128+off : 128+off+size]
+			planes := t[2<<bits:]
+			readPlanes(&v, t, planes, bits)
+			if mode%2 == 1 {
+				readPlanes(&extra, t, planes[8*bits:], bits)
 			}
 		default:
 			return fmt.Errorf("lcechunk: unsupported tile mode %d", mode)
 		}
 		tx, tz, ty := ti/16, ti/4%4, ti%4
 		for i, val := range v {
-			c.Block[Idx(tx*4+i/16, s*16+ty*4+i%4, tz*4+i/4%4)] = val
+			idx := Idx(tx*4+i/16, s*16+ty*4+i%4, tz*4+i/4%4)
+			c.Block[idx] = val
+			if extra[i] != 0 {
+				if secondary == nil {
+					return ErrLayeredTile
+				}
+				secondary[idx] = extra[i]
+			}
 		}
 	}
 	return nil
+}
+
+func readPlanes(dst *[64]uint16, pal, planes []byte, bits int) {
+	for i := range dst {
+		k := 0
+		for b := 0; b < bits; b++ {
+			k |= int(planes[b*8+i/8]>>(7-i%8)&1) << b
+		}
+		dst[i] = binary.LittleEndian.Uint16(pal[2*k:])
+	}
 }
 
 func parseLight(b []byte, dst *[Voxels]uint8, y0 int) (int, error) {
@@ -272,12 +306,16 @@ func parseLight(b []byte, dst *[Voxels]uint8, y0 int) (int, error) {
 
 // Serialize builds the unpacked column (before run-length and zlib).
 func Serialize(c *Column) []byte {
+	return serialize(c, nil)
+}
+
+func serialize(c *Column, secondary *[Voxels]uint16) []byte {
 	var cnt [16]int
 	var start [16]int
 	var secs [][]byte
 	total := 0
 	for s := 0; s < 16; s++ {
-		sec := buildSection(c, s)
+		sec := buildSection(c, secondary, s)
 		start[s] = total
 		if sec != nil {
 			cnt[s] = len(sec) / 256
@@ -320,17 +358,24 @@ func Serialize(c *Column) []byte {
 	return append(out, c.Biome[:]...)
 }
 
-func buildSection(c *Column, s int) []byte {
+func buildSection(c *Column, secondary *[Voxels]uint16, s int) []byte {
 	idx := make([]byte, 128)
 	var data []byte
 	allZero := true
 	for ti := 0; ti < 64; ti++ {
 		tx, tz, ty := ti/16, ti/4%4, ti%4
-		var v [64]uint16
+		var v, extra [64]uint16
+		var layered bool
 		var pal []uint16
 		var k [64]int
 		for i := range v {
-			v[i] = c.Block[Idx(tx*4+i/16, s*16+ty*4+i%4, tz*4+i/4%4)]
+			idx := Idx(tx*4+i/16, s*16+ty*4+i%4, tz*4+i/4%4)
+			v[i] = c.Block[idx]
+			if secondary != nil && secondary[idx] != 0 {
+				extra[i] = secondary[idx]
+				layered = true
+				allZero = false
+			}
 			if v[i] != 0 {
 				allZero = false
 			}
@@ -349,8 +394,16 @@ func buildSection(c *Column, s int) []byte {
 		}
 		var e uint16
 		switch n := len(pal); {
-		case n == 1:
-			e = pal[0] // mode 0: the entry is the value (ids stay below 0x100, so the top nibble is free)
+		case layered:
+			e = 15<<12 | uint16(len(data)/4)
+			for _, x := range v {
+				data = binary.LittleEndian.AppendUint16(data, x)
+			}
+			for _, x := range extra {
+				data = binary.LittleEndian.AppendUint16(data, x)
+			}
+		case n == 1 && pal[0] < 0x1000:
+			e = pal[0] // The high nibble is reserved for the mode.
 		case n <= 8:
 			mode, bits := 2, 1
 			if n > 2 {
@@ -428,13 +481,18 @@ func buildLight(src *[Voxels]uint8, y0 int) []byte {
 	return append(idx, pages...)
 }
 
-// unrleAll inflates and run-length expands a payload (tests and tools).
+// unrleAll inflates and run-length expands a Wii U payload.
 func unrleAll(comp []byte) ([]byte, error) {
 	zr, err := zlib.NewReader(bytes.NewReader(comp))
 	if err != nil {
 		return nil, err
 	}
-	b, err := io.ReadAll(zr)
+	defer zr.Close()
+	// A single literal escape consumes at most two bytes per output byte.
+	b, err := io.ReadAll(io.LimitReader(zr, 2*maxColumnBytes+1))
+	if len(b) > 2*maxColumnBytes {
+		return nil, errors.New("lcechunk: RLE payload too large")
+	}
 	if err != nil {
 		return nil, err
 	}

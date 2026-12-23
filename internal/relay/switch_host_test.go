@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -108,5 +109,67 @@ func checkSwitchHostUDP(t *testing.T, passive bool) {
 	}, 100*time.Millisecond)
 	if err != nil || res.Gathering != 77 || !withdrawn || !released.Load() {
 		t.Fatalf("withdrawn=%v released=%v err=%v", withdrawn, released.Load(), err)
+	}
+}
+
+func TestPairedWiiUWorld(t *testing.T) {
+	b := make([]byte, 212)
+	b[0], b[1], b[194], b[195] = 8, 0x81, 0x3e, 0x88
+	g := Gathering{Gathering: 12, OwnerPID: 7, HostPID: 7, Participants: []uint64{7}, Max: 8, Open: true, Buffer: hex.EncodeToString(b)}
+	other := g
+	other.HostPID = 8
+	if PairedWiiUWorld([]Gathering{other, g}, 7) != 12 {
+		t.Fatal("paired room missing")
+	}
+	old := g
+	old.Gathering = 11
+	for _, worlds := range [][]Gathering{nil, {other}, {old, g}, {g, old}, {g, g}} {
+		if PairedWiiUWorld(worlds, 7) != 0 {
+			t.Fatal("ambiguous or missing host")
+		}
+	}
+	for _, change := range []func(*Gathering){
+		func(x *Gathering) { x.Open = false },
+		func(x *Gathering) { x.Participants = []uint64{7, 9} },
+		func(x *Gathering) { x.OwnerPID = 9 },
+		func(x *Gathering) { x.Gathering = 0 },
+		func(x *Gathering) { b[195] = 0xc9; x.Buffer = hex.EncodeToString(b); b[195] = 0x88 },
+		func(x *Gathering) { b[194] = 0x3f; x.Buffer = hex.EncodeToString(b) },
+	} {
+		x := g
+		change(&x)
+		if PairedWiiUWorld([]Gathering{x}, 7) != 0 {
+			t.Fatal("ineligible world")
+		}
+	}
+}
+
+func TestWithdrawClosedWiiUWorld(t *testing.T) {
+	var released, withdrawn atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			json.NewEncoder(w).Encode([]Gathering{})
+		case http.MethodPut:
+			json.NewEncoder(w).Encode(switchAdmission{Host: 1<<45 | 33, Guest: 1<<46 | 44, Gathering: 123, Key: make([]byte, 32), AppField: "field"})
+		case http.MethodDelete:
+			released.Store(true)
+			w.WriteHeader(204)
+		}
+	}))
+	defer srv.Close()
+	hc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hc.Close()
+	trial := SwitchHostTrial{Console: ConsoleJoin{Gathering: 77, Public: hc.LocalAddr().(*net.UDPAddr).AddrPort().Addr(), Nex: Nex{URL: srv.URL, Key: "test"}}, WiiUHost: 9, URL: srv.URL, Key: "test",
+		Publish:  func(context.Context, SwitchListing) error { return nil },
+		Withdraw: func(context.Context, SwitchListing) error { withdrawn.Store(true); return nil }}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err = trial.serve(ctx, hc, nil, 10*time.Millisecond)
+	if err == nil || err.Error() != "Wii U listing expired" || !released.Load() || !withdrawn.Load() {
+		t.Fatal("stale reservation", err)
 	}
 }
