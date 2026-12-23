@@ -273,7 +273,7 @@ retains the four flag bits and rejects a nonempty secondary state or a
 primary ID above 255. With `MC_CAPTURE_DIR` set, run
 `go test -v ./internal/lce/walk -run TestWiiUBlockChangesCapture` to
 check channel 1 changes against a byte-for-byte round trip. This checks
-encoding only. A live Switch guest still needs a Wii U host adapter.
+encoding only. A native Switch guest still needs Switch discovery and a host station.
 
 ### Switch multi-block changes
 
@@ -300,13 +300,57 @@ both games separately.
 
 With MC_CAPTURE_DIR set to a Wii U survival capture, run
 `go test -v ./internal/lce/walk -run TestWiiUHostPacketsCapture`.
-The sample contained 15,009 packets. Of these, 13,863 parsed as Switch
-and produced identical Switch bytes after conversion back to Wii U and
-a second pass. The remaining 1,146 had unverified layouts (03, 09,
-1F, 20, 21, 26, 32, 3E, A4, D5, EA in hex). The replay counts them
-separately. A live adapter must handle them before forwarding the stream.
+All 15,009 packets in the sample produced stable Switch bytes after
+conversion back to Wii U and a second pass. This uses the shared layout
+table for 03, 09, 1F, 20, 21, 26, 32, 3E, A4, D5 and EA. The Switch
+reader in this test shares those assumptions. Native Switch acceptance
+of these packets is unverified. TestWiiUHostCaptureToSwitch exercises
+the same stream through login, spawn and guest acknowledgement, with
+fragmented input on both sides.
 
 TestSwitchHostStream checks the opposite round trip with the original
 UID pairs and six world settings from MC_SWITCH_STREAM. The 182-packet
 sample reproduced all 181 non-column packets byte for byte. Columns
 and expanded multi-block updates have separate tests.
+
+### Wii U host with a simulated Switch guest
+
+`ConsoleJoin.RunSwitch` is internal. It requires a preauthorized pair,
+a specific gathering, a matching owner and host, an open eight-seat
+world and one current participant. It checks the host again after joining.
+The Switch guest submits reliable game messages via `SwitchSeat.Incoming`.
+Closing that channel ends the session. A single event loop owns the UID
+map and the three fragment buffers. The login request has a 44-byte tail
+in both editions. The Switch host reply has a 46-byte tail. Use
+`walk.NextGuest` for the request. The synthesized FF roster is provisional.
+
+The default Quay superflat test used byte C9 at offset 195 on creation
+and 88 on reload at Peaceful difficulty. The caller must explicitly
+select superflat. Its login ends in sea level 4. Normal survival requires
+63. These observations do not change the public discovery rules.
+
+Wii U 34 starts with a big-endian word. Bits 10–19 and 0–9 are signed
+chunk X and Z, bits 20–27 are the count. Only the zero upper nibble is
+handled. Each record starts with flags. Bit 6 starts a new state using
+six low bits followed by seven-bit continuation groups. Without bit 6,
+bit 5 resets the ID to zero, otherwise the previous ID is retained.
+The low nibble replaces the data. A local X/Z byte follows, then a new
+Y when bit 7 is set. The converter emits explicit IDs in groups of up
+to 127 Switch records. It rejects unrepresentable states.
+
+For an isolated live trial use a disposable online world and two linked
+test accounts authorized for the trial. Supply the internal Wii U listener
+and key in MINECRAFT_NEX_URL and MINECRAFT_INTERNAL_KEY, the public station
+in MINECRAFT_SERVICE_STATION and the corresponding free local UDP address
+in MC_WIIU_BIND. Set MC_WIIU_TEMPLATES to the private client template
+directory, MC_WIIU_TRIAL to the gathering, MC_WIIU_HOST and MC_WIIU_GUEST
+to the respective Wii U PIDs and MC_WIIU_SUPERFLAT=1 for default superflat.
+Run `go test -count=1 -v ./internal/relay -run '^TestWiiUHostLiveSwitchSeat$'`.
+The guest may leave player data. Verify that the roster returns to one.
+
+On 2026-12-23 the reopened superflat world delivered 400 decodable
+columns and 1,438 channel 1 packets in 30 seconds. The simulated guest
+received five air changes during host mining. Normal terrain stopped at
+an extended block ID after 189 columns. A separate Switch client still
+needs an authenticated listing and host transport. The test publishes
+no listing and makes no claim about native Switch rendering.

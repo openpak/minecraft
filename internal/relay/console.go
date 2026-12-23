@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openpak/minecraft/internal/directory"
 	"github.com/openpak/minecraft/internal/lce"
 	"github.com/openpak/minecraft/internal/pia5"
 )
@@ -36,6 +37,9 @@ type Gathering struct {
 	HostPID      uint64   `json:"host_pid"`
 	Participants []uint64 `json:"participants"`
 	Stations     []string `json:"stations"`
+	Open         bool     `json:"open"`
+	Max          int      `json:"max_participants"`
+	Buffer       string   `json:"application_buffer"`
 }
 
 // Nex is the nex minecraft-wiiu internal surface.
@@ -131,6 +135,19 @@ type ConsoleResult struct {
 
 // Run joins and holds the session for Hold, or until the host goes silent for 30 s.
 func (cj ConsoleJoin) Run(ctx context.Context) (ConsoleResult, error) {
+	return cj.run(ctx, nil)
+}
+
+// RunSwitch attaches a preauthorized Switch seat to a specific Wii U world.
+// Never use the diagnostic first-world fallback on a cross-platform join.
+func (cj ConsoleJoin) RunSwitch(ctx context.Context, seat SwitchSeat) (ConsoleResult, error) {
+	if cj.Gathering == 0 || cj.PID == 0 || seat.WiiUHost == 0 || seat.WiiUHost == cj.PID || seat.Host == 0 || seat.Guest == 0 || seat.Host == seat.Guest || seat.Send == nil || seat.Incoming == nil {
+		return ConsoleResult{}, fmt.Errorf("invalid Switch seat")
+	}
+	return cj.run(ctx, &seat)
+}
+
+func (cj ConsoleJoin) run(ctx context.Context, seat *SwitchSeat) (ConsoleResult, error) {
 	var res ConsoleResult
 	log := cj.Log
 	if log == nil {
@@ -149,6 +166,9 @@ func (cj ConsoleJoin) Run(ctx context.Context) (ConsoleResult, error) {
 	}
 	if g == nil {
 		return res, fmt.Errorf("no console-hosted gathering with an online host (nex lists %d)", len(gs))
+	}
+	if seat != nil && !g.acceptsSeat(seat.WiiUHost, seat.Superflat) {
+		return res, fmt.Errorf("Wii U host or occupancy changed")
 	}
 	res.Gathering, res.HostPID = g.Gathering, g.HostPID
 	var targets []netip.AddrPort
@@ -206,6 +226,9 @@ func (cj ConsoleJoin) Run(ctx context.Context) (ConsoleResult, error) {
 			log.Warn("leave", "err", err)
 		}
 	}()
+	if seat != nil && jr.HostPID != seat.WiiUHost {
+		return res, fmt.Errorf("Wii U host changed during join")
+	}
 	key, err := hex.DecodeString(jr.SessionKey)
 	jr.SessionKey = ""
 	if err != nil {
@@ -240,12 +263,28 @@ func (cj ConsoleJoin) Run(ctx context.Context) (ConsoleResult, error) {
 		log.Info("NAT traversal done", "host", from.String(), "after", res.Traversed.Round(time.Millisecond).String())
 	}
 	cl := &lce.Client{Send: j.SendGame, Name: name, PID: cj.PID, HostPID: jr.HostPID, Log: log}
-	j.OnGame = cl.OnGame
 	jctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go j.Run(jctx)
+	j.OnGame = cl.OnGame
+	var messages chan []byte
+	if seat != nil {
+		messages = make(chan []byte, 512)
+		j.OnGame = func(b []byte) {
+			select {
+			case messages <- b:
+			case <-jctx.Done():
+			default:
+				cancel()
+			}
+		}
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); j.Run(jctx) }()
+	defer func() { cancel(); <-done }()
+
 	select {
 	case <-j.Joined:
+	case <-done:
+		return res, fmt.Errorf("station stopped before mesh")
 	case <-time.After(20 * time.Second):
 		mu.Lock()
 		defer mu.Unlock()
@@ -257,6 +296,18 @@ func (cj ConsoleJoin) Run(ctx context.Context) (ConsoleResult, error) {
 	res.Meshed = time.Since(started)
 	mu.Unlock()
 	log.Info("mesh up", "after", res.Meshed.Round(time.Millisecond).String())
+	if seat != nil {
+		s := wiiUHostSession{seat: *seat}
+		s.client.Send = j.SendGame
+		s.client.PID = cj.PID
+		s.client.HostPID = jr.HostPID
+		s.world.Settings = seat.Settings
+		s.world.Superflat = seat.Superflat
+		held := time.Now()
+		err := s.run(jctx, done, messages, cj.Hold)
+		res.Held, res.ClientStats = time.Since(held), s.stats
+		return res, err
+	}
 	cl.Start()
 	defer cl.Stop()
 	held := time.Now()
@@ -320,4 +371,20 @@ func routeTo(targets []netip.AddrPort) netip.Addr {
 		}
 	}
 	return netip.IPv4Unspecified()
+}
+
+func (g Gathering) acceptsSeat(host uint32, flat bool) bool {
+	if !g.Open || g.Max != 8 || g.HostPID != uint64(host) || g.OwnerPID != g.HostPID || len(g.Participants) != 1 || g.Participants[0] != g.HostPID {
+		return false
+	}
+	b, err := hex.DecodeString(g.Buffer)
+	if err != nil {
+		return false
+	}
+	// Use only the paired trial's observed flags. The flag byte also
+	// changes on reload, so it cannot identify the world type by itself.
+	if flat {
+		return len(b) == 212 && binary.BigEndian.Uint16(b) == directory.WiiUNetVersion && (b[195] == 0xc9 || b[195] == 0x88)
+	}
+	return directory.NativeVisibility("wiiu", "", b) != "unknown"
 }

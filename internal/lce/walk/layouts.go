@@ -186,7 +186,7 @@ func items(r *rd, n int) {
 	}
 }
 
-func login(r *rd) {
+func guestLogin(r *rd) {
 	r.skip(4)
 	r.str()
 	r.str()
@@ -194,6 +194,10 @@ func login(r *rd) {
 	r.uid()
 	r.uid()
 	r.skip(1 + 4 + 1 + 4 + 1 + 4 + 4 + 2 + 8 + 2 + 1 + 12)
+}
+
+func login(r *rd) {
+	guestLogin(r)
 	if r.d == Switch {
 		r.skip(2)
 	}
@@ -278,19 +282,7 @@ func chunkBlocks(r *rd) {
 		switchChunkBlocks(r, nil)
 		return
 	}
-	n := int(r.u32() >> 20 & 0xff)
-	for k := 0; k < n && r.err == nil; k++ {
-		b := r.u8()
-		if b&0x40 != 0 {
-			for r.u8()&0x80 != 0 && r.err == nil {
-			}
-		}
-		if b&0x80 != 0 {
-			r.skip(2)
-		} else {
-			r.skip(1)
-		}
-	}
+	wiiUChunkBlocks(r, nil)
 }
 
 func explode(r *rd) {

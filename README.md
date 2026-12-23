@@ -152,3 +152,9 @@ disconnected unexpectedly, then found and rejoined the same running
 Switch world. Both clients saw the guest mine and the host replace the
 same block on both visits. Two earlier attempts in another session
 timed out before gameplay.
+
+For the opposite direction, the internal [Wii U host trial](docs/session-mapping.md#wii-u-host-with-a-simulated-switch-guest)
+uses a simulated Switch guest. A Quay superflat world delivered all
+400 columns during the trial. Normal survival terrain can contain
+unsupported block IDs and secondary layers. There is no Switch-facing
+listing for Wii U hosts yet.

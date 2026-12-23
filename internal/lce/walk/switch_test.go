@@ -103,6 +103,14 @@ func TestSwitchLogin(t *testing.T) {
 	if !bytes.Equal(out[q.UIDs[1]+20:], want) {
 		t.Fatal("survival settings differ from Wii U login")
 	}
+	out[len(out)-1] = 4
+	if _, err := new(WiiUHostToSwitch).Convert(q); err == nil {
+		t.Fatal("flat login accepted as normal survival")
+	}
+	flat := WiiUHostToSwitch{Superflat: true}
+	if _, err := flat.Convert(q); err != nil {
+		t.Fatal(err)
+	}
 	out[len(out)-1] = 64
 	if _, err := WiiUSurvivalLoginToSwitch(q, &host.IDs, [6]byte{}); !errors.Is(err, ErrBad) {
 		t.Fatal("unrepresentable sea level accepted")
@@ -467,7 +475,52 @@ func TestWiiUMetadataProjection(t *testing.T) {
 			t.Fatal("accepted malformed or unsupported metadata")
 		}
 	}
-	if _, err := new(WiiUHostToSwitch).Convert(Packet{ID: 0x34, Raw: []byte{0x34}}); !errors.Is(err, ErrUnknown) {
-		t.Fatal("unsupported batch accepted")
+	if _, err := new(WiiUHostToSwitch).Convert(Packet{ID: 0xf8, Raw: []byte{0xf8}}); !errors.Is(err, ErrUnknown) {
+		t.Fatal("unknown packet accepted")
+	}
+}
+
+func TestWiiUBatchToSwitch(t *testing.T) {
+	// Observed water updates. The first entry sets both the ID and Y,
+	// the remaining two change only the data nibble and local X/Z.
+	b := []byte{0x34, 0, 0x3f, 0xf0, 8, 0xca, 2, 0x31, 0x11, 1, 0x21, 2, 0x20}
+	host := new(WiiUHostToSwitch)
+	for i := 1; i < len(b); i++ {
+		if _, err := Next(b[:i], WiiU); !errors.Is(err, ErrShort) {
+			t.Fatalf("prefix %d: %v", i, err)
+		}
+	}
+	p, err := Next(append(bytes.Clone(b), 0x23, 1, 2), WiiU)
+	if err != nil || len(p.Raw) != len(b) {
+		t.Fatal("lost batch boundary")
+	}
+	out, err := host.Convert(p)
+	want := []byte{0x34, 0xff, 0xfc, 0, 8, 3, 0x31, 0x80, 17, 8, 10, 0x21, 0x80, 17, 8, 1, 0x20, 0x80, 17, 8, 2}
+	if err != nil || !bytes.Equal(out, want) {
+		t.Fatalf("batch %x %v", out, err)
+	}
+	large := []byte{0x34, 0x0f, 0xf0, 0, 0, 0xca, 2, 0x31, 0x11}
+	large = append(large, bytes.Repeat([]byte{1, 0x21}, 254)...)
+	out, err = host.Convert(Packet{ID: 0x34, Raw: large})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, rest, err := Walk(out, Switch)
+	if err != nil || len(rest) != 0 || len(parts) != 3 {
+		t.Fatal("failed to split 255 changes")
+	}
+	for i, n := range []byte{127, 127, 1} {
+		if parts[i].Raw[5] != n || parts[i].Raw[8] != 17 || parts[i].Raw[9] != 8 {
+			t.Fatal("lost carried state at split")
+		}
+	}
+	for _, raw := range [][]byte{
+		{0x34, 0, 0x10, 0, 0, 0xc0, 64, 1, 2},
+		{0x34, 0, 0x10, 0, 0, 0xc0, 128, 128, 128, 32, 1, 2},
+		{0x34, 0x10, 0x10, 0, 0, 0, 0},
+	} {
+		if out, err := host.Convert(Packet{ID: 0x34, Raw: raw}); err == nil || out != nil {
+			t.Fatal("lossy or malformed batch accepted")
+		}
 	}
 }

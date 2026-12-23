@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,10 @@ func TestStationAddr(t *testing.T) {
 // captured host's messages (FF hello, 02 pre-login reply, login response, D6). It checks the order of nex calls, the joiner's
 // station URL, and that the joiner gets through traversal, mesh, login and into the world, then leaves.
 func TestConsoleJoinEndToEnd(t *testing.T) {
+	t.Run("probe", func(t *testing.T) { testConsoleJoin(t, false) })
+	t.Run("Switch", func(t *testing.T) { testConsoleJoin(t, true) })
+}
+func testConsoleJoin(t *testing.T, reverse bool) {
 	dir := t.TempDir()
 	if err := lce.WriteSyntheticTemplates(dir); err != nil {
 		t.Fatal(err)
@@ -53,12 +58,21 @@ func TestConsoleJoinEndToEnd(t *testing.T) {
 		conn.WriteTo(c.Seal(hd, n, msgs), net.UDPAddrFromAddrPort(to))
 	})
 	var mu sync.Mutex
-	var gotLogin bool
+	var gotLogin, gotAck, gotPosition bool
 	h.NewPeer = func(p *pia5.Peer) {
 		p.OnGame = func(m []byte) {
 			switch {
 			case m[0] == 0xFE:
-				p.Send(lce.Tmpl("hello_ff.bin"))
+				ff := lce.Tmpl("hello_ff.bin")
+				binary.BigEndian.PutUint32(ff[29:], hostPID)
+				binary.BigEndian.PutUint32(ff[109:], pid)
+				copy(ff[33:], "Host")
+				p.Send(ff)
+			case len(m) > 2 && (m[2] == 0x87 || m[2] == 0x0d):
+				mu.Lock()
+				gotAck = gotAck || m[2] == 0x87
+				gotPosition = gotPosition || m[2] == 0x0d
+				mu.Unlock()
 			case len(m) > 2 && m[2] == 0xE8:
 				p.Send(append([]byte{0, 1, 0, 0, 0, 0, 0}, lce.Tmpl("prelogin.bin")...))
 			case len(m) > 2 && m[2] == 0x01:
@@ -66,7 +80,10 @@ func TestConsoleJoinEndToEnd(t *testing.T) {
 				gotLogin = true
 				mu.Unlock()
 				d6, _ := hex.DecodeString("d6c061b000000000004052400000000000407028000000000001000000000000000001")
-				p.Send(append(append([]byte{0, 1}, lce.Tmpl("login.bin")...), d6...))
+				login := lce.Tmpl("login.bin")
+				login[len(login)-1] = 63
+				p.Send(append([]byte{0, 1}, login[:12]...))
+				p.Send(append(append([]byte{0, 1}, login[12:]...), d6...))
 			}
 		}
 	}
@@ -81,8 +98,15 @@ func TestConsoleJoinEndToEnd(t *testing.T) {
 		}
 	}()
 	go func() {
-		for range time.Tick(100 * time.Millisecond) {
-			h.Tick()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+				h.Tick()
+			}
 		}
 	}()
 	var calls []string
@@ -98,7 +122,9 @@ func TestConsoleJoinEndToEnd(t *testing.T) {
 		hs := fmt.Sprintf("prudp:/address=%s;port=%d;PID=%d;RVCID=7;natf=1;natm=1;type=3", hostAddr.Addr(), hostAddr.Port(), hostPID)
 		switch r.URL.Path {
 		case "/internal/minecraft/gatherings":
-			json.NewEncoder(w).Encode([]Gathering{{Gathering: gid, OwnerPID: hostPID, HostPID: hostPID, Stations: []string{hs}}})
+			buf := make([]byte, 212)
+			buf[0], buf[1], buf[195] = 8, 0x81, 0x89
+			json.NewEncoder(w).Encode([]Gathering{{Open: true, Max: 8, Buffer: hex.EncodeToString(buf), Gathering: gid, OwnerPID: hostPID, HostPID: hostPID, Participants: []uint64{hostPID}, Stations: []string{hs}}})
 		case "/internal/minecraft/join":
 			var q struct {
 				Gathering, PID uint32
@@ -118,13 +144,29 @@ func TestConsoleJoinEndToEnd(t *testing.T) {
 		}
 	}))
 	defer nex.Close()
-	res, err := ConsoleJoin{Nex: Nex{URL: nex.URL, Key: "k"}, PID: pid, Hold: 2 * time.Second}.Run(context.Background())
+	cj := ConsoleJoin{Nex: Nex{URL: nex.URL, Key: "k"}, PID: pid, Hold: 2 * time.Second}
+	var res ConsoleResult
+	if reverse {
+		cj.Gathering = gid
+		in := make(chan []byte, 128)
+		guest := &lce.Client{Name: "Guest", SwitchPID: 1 << 45, Send: func(b []byte) { in <- b }}
+		in <- guest.Hello()
+		res, err = cj.RunSwitch(t.Context(), SwitchSeat{WiiUHost: hostPID, Host: 1 << 44, Guest: guest.SwitchPID, Incoming: in, Send: guest.OnGame, Settings: [6]byte{0, 192, 0, 0, 0, 6}})
+		if err == nil && !guest.Stats().InWorld {
+			t.Fatalf("Switch did not spawn: %+v", guest.Stats())
+		}
+	} else {
+		res, err = cj.Run(context.Background())
+	}
 	if err != nil {
 		t.Fatalf("%v (%+v)", err, res)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("%+v", res)
+	if reverse && (!gotAck || !gotPosition) {
+		t.Fatal("missing Switch position acknowledgement or movement")
+	}
 	if !res.InWorld || !res.Login || !gotLogin || res.Traversed == 0 || res.Host != hostAddr.String() {
 		t.Fatalf("incomplete: %+v", res)
 	}

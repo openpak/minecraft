@@ -81,10 +81,23 @@ var (
 
 // Next parses the packet at the start of b.
 func Next(b []byte, d Dialect) (Packet, error) {
+	return next(b, d, false)
+}
+
+// NextGuest parses a guest packet. Switch uses a 44-byte login tail toward
+// the host and a 46-byte tail in the other direction.
+func NextGuest(b []byte, d Dialect) (Packet, error) {
+	return next(b, d, true)
+}
+
+func next(b []byte, d Dialect, guest bool) (Packet, error) {
 	if len(b) == 0 {
 		return Packet{}, ErrShort
 	}
 	f, ok := layouts[b[0]]
+	if guest && b[0] == 1 {
+		f = guestLogin
+	}
 	if !ok {
 		return Packet{ID: b[0]}, fmt.Errorf("%w %#02x", ErrUnknown, b[0])
 	}
