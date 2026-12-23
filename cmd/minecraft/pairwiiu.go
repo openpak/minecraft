@@ -28,20 +28,9 @@ func pairWiiU(args []string) error {
 	if *watch == (*gid != 0) || *gid > 1<<32-1 || fs.NArg() != 0 {
 		return errors.New("specify either -watch or a valid Wii U -gathering ID")
 	}
-	get := os.Getenv
-	host, guest := get("MINECRAFT_TEST_HOST"), get("MINECRAFT_TEST_GUEST")
-	if host == guest || host == "" || guest == "" {
-		return errors.New("two distinct linked test accounts required")
-	}
-	for _, k := range []string{"MINECRAFT_NEX_URL", "MINECRAFT_INTERNAL_KEY", "MINECRAFT_RESOLVE_URL", "MINECRAFT_RESOLVE_KEY", "MINECRAFT_LCE_TMPL_DIR", "MC_SWITCH_BRIDGE_KEY", "NX_INTERNAL_KEY"} {
-		if get(k) == "" {
-			return fmt.Errorf("missing %s", k)
-		}
-	}
-	local, e := netip.ParseAddrPort(get("MC_WIIU_BIND"))
-	public, err := netip.ParseAddrPort(get("MINECRAFT_SERVICE_STATION"))
-	if e != nil || err != nil || !local.Addr().Is4() || local.Addr().IsUnspecified() || !public.Addr().Is4() || public.Addr().IsUnspecified() || local.Port() == 0 {
-		return errors.New("specific IPv4 relay addresses required")
+	base, err := wiiUTrial(os.Getenv("MINECRAFT_TEST_HOST"), os.Getenv("MINECRAFT_TEST_GUEST"))
+	if err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -51,21 +40,12 @@ func pairWiiU(args []string) error {
 		defer cancel()
 	}
 	run := func(ctx context.Context) error {
-		w := directory.WiiU{ResolveURL: get("MINECRAFT_RESOLVE_URL"), ResolveKey: get("MINECRAFT_RESOLVE_KEY")}
-		hp, err := w.ResolveAccount(ctx, host)
+		trial := base
+		hp, gp, err := pairPIDs(ctx, base.HostAccount, base.GuestAccount)
 		if err != nil {
-			return errors.New("host Wii U identity unavailable")
+			return err
 		}
-		gp, err := w.ResolveAccount(ctx, guest)
-		if err != nil || hp == gp {
-			return errors.New("distinct guest Wii U identity unavailable")
-		}
-		trial := relay.SwitchHostTrial{
-			Console: relay.ConsoleJoin{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Nex: relay.Nex{URL: get("MINECRAFT_NEX_URL"), Key: get("MINECRAFT_INTERNAL_KEY")}, Gathering: uint32(*gid), PID: gp, Bind: local.String(), Public: public.Addr()},
-			Bind:    local.Addr(), WiiUHost: hp, HostAccount: host, GuestAccount: guest,
-			URL: "http://127.0.0.1:22312", Key: get("MC_SWITCH_BRIDGE_KEY"),
-		}
-		trial.UseLocalListing(get("NX_INTERNAL_KEY"))
+		trial.WiiUHost, trial.Console.PID, trial.Console.Gathering = hp, gp, uint32(*gid)
 		if *watch {
 			worlds, err := trial.Console.Nex.Gatherings(ctx)
 			if err != nil {
@@ -76,15 +56,7 @@ func pairWiiU(args []string) error {
 				return nil
 			}
 		}
-		res, err := trial.Run(ctx)
-		fmt.Printf("world=%t packets=%d columns=%d\n", res.InWorld, res.Packets, res.Chunks)
-		if err != nil {
-			return fmt.Errorf("paired Wii U trial: %w", err)
-		}
-		if !res.InWorld || res.Chunks == 0 {
-			return errors.New("guest left before terrain delivery")
-		}
-		return nil
+		return runWiiUTrial(ctx, trial)
 	}
 	if !*watch {
 		return run(ctx)
@@ -97,13 +69,63 @@ func pairWiiU(args []string) error {
 func watchWiiU(ctx context.Context, run func(context.Context) error, interval time.Duration) error {
 	for ctx.Err() == nil {
 		if err := run(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("paired Wii U session ended, retrying")
+			slog.Warn("paired session ended, retrying")
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(interval):
 		}
+	}
+	return nil
+}
+
+func wiiUTrial(host, guest string) (relay.SwitchHostTrial, error) {
+	get := os.Getenv
+	if host == guest || host == "" || guest == "" {
+		return relay.SwitchHostTrial{}, errors.New("two distinct linked test accounts required")
+	}
+	for _, k := range []string{"MINECRAFT_NEX_URL", "MINECRAFT_INTERNAL_KEY", "MINECRAFT_RESOLVE_URL", "MINECRAFT_RESOLVE_KEY", "MINECRAFT_LCE_TMPL_DIR", "MC_SWITCH_BRIDGE_KEY", "NX_INTERNAL_KEY"} {
+		if get(k) == "" {
+			return relay.SwitchHostTrial{}, fmt.Errorf("missing %s", k)
+		}
+	}
+	local, e := netip.ParseAddrPort(get("MC_WIIU_BIND"))
+	public, err := netip.ParseAddrPort(get("MINECRAFT_SERVICE_STATION"))
+	if e != nil || err != nil || !local.Addr().Is4() || local.Addr().IsUnspecified() || !public.Addr().Is4() || public.Addr().IsUnspecified() || local.Port() == 0 {
+		return relay.SwitchHostTrial{}, errors.New("specific IPv4 relay addresses required")
+	}
+	trial := relay.SwitchHostTrial{
+		Console: relay.ConsoleJoin{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Nex: relay.Nex{URL: get("MINECRAFT_NEX_URL"), Key: get("MINECRAFT_INTERNAL_KEY")}, Bind: local.String(), Public: public.Addr()},
+		Bind:    local.Addr(), HostAccount: host, GuestAccount: guest,
+		URL: "http://127.0.0.1:22312", Key: get("MC_SWITCH_BRIDGE_KEY"),
+	}
+	trial.UseLocalListing(get("NX_INTERNAL_KEY"))
+	return trial, nil
+}
+
+func pairPIDs(ctx context.Context, host, guest string) (uint32, uint32, error) {
+	get := os.Getenv
+	w := directory.WiiU{ResolveURL: get("MINECRAFT_RESOLVE_URL"), ResolveKey: get("MINECRAFT_RESOLVE_KEY")}
+	hp, err := w.ResolveAccount(ctx, host)
+	if err != nil {
+		return 0, 0, errors.New("host Wii U identity unavailable")
+	}
+	gp, err := w.ResolveAccount(ctx, guest)
+	if err != nil || hp == gp {
+		return 0, 0, errors.New("distinct guest Wii U identity unavailable")
+	}
+	return hp, gp, nil
+}
+
+func runWiiUTrial(ctx context.Context, trial relay.SwitchHostTrial) error {
+	res, err := trial.Run(ctx)
+	fmt.Printf("world=%t packets=%d columns=%d\n", res.InWorld, res.Packets, res.Chunks)
+	if err != nil {
+		return fmt.Errorf("paired Wii U trial: %w", err)
+	}
+	if !res.InWorld || res.Chunks == 0 {
+		return errors.New("guest left before terrain delivery")
 	}
 	return nil
 }

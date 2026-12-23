@@ -145,6 +145,13 @@ func TestPairedWiiUWorld(t *testing.T) {
 }
 
 func TestWithdrawClosedWiiUWorld(t *testing.T) {
+	t.Run("source closed", func(t *testing.T) { checkWithdrawal(t, nil, "Wii U listing expired") })
+	t.Run("guest hosting", func(t *testing.T) {
+		checkWithdrawal(t, func(context.Context) bool { return false }, "Switch guest unavailable")
+	})
+}
+
+func checkWithdrawal(t *testing.T, available func(context.Context) bool, want string) {
 	var released, withdrawn atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -168,8 +175,9 @@ func TestWithdrawClosedWiiUWorld(t *testing.T) {
 		Withdraw: func(context.Context, SwitchListing) error { withdrawn.Store(true); return nil }}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
+	trial.GuestAvailable = available
 	_, err = trial.serve(ctx, hc, nil, 10*time.Millisecond)
-	if err == nil || err.Error() != "Wii U listing expired" || !released.Load() || !withdrawn.Load() {
+	if err == nil || err.Error() != want || !released.Load() || !withdrawn.Load() {
 		t.Fatal("stale reservation", err)
 	}
 }

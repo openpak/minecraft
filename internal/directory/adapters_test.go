@@ -143,3 +143,34 @@ func TestAdaptersTalkToTheServices(t *testing.T) {
 		}
 	}
 }
+
+type retryPresence struct {
+	fakePresence
+	attempts int
+}
+
+func (p *retryPresence) Expire(ctx context.Context, s string) error {
+	p.attempts++
+	if p.attempts == 1 {
+		return context.DeadlineExceeded
+	}
+	return p.fakePresence.Expire(ctx, s)
+}
+func TestWiiUWithdrawRetriesFailedExpiry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer server.Close()
+	p := &retryPresence{}
+	sid, _ := p.Register(t.Context(), "host", "g123", time.Minute)
+	w := WiiU{Nex: server.URL, Presence: p, pres: map[string]string{"switch:42": sid}}
+	if w.Withdraw(t.Context(), "switch:42") == nil {
+		t.Fatal("expiry failure ignored")
+	}
+	for range 2 {
+		if err := w.Withdraw(t.Context(), "switch:42"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(p.rows) != 0 || p.attempts != 2 {
+		t.Fatal("listing not expired on retry")
+	}
+}

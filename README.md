@@ -136,6 +136,12 @@ mined the same block again. A later reservation renewal failed with
 HTTP 409. This is a controlled two-player test. Unpaired discovery,
 long-session reliability and Switch guests in Wii U worlds remain open.
 
+To follow either console with one process, run `minecraft pairauto` on
+the trusted bridge. Set `MINECRAFT_WIIU_ACCOUNT` and
+`MINECRAFT_SWITCH_ACCOUNT` to the two linked core account IDs. Keep them
+fixed when the players swap hosts. See [automatic paired discovery](docs/session-mapping.md#automatic-paired-discovery)
+for settings, visibility and supported worlds.
+
 For paired discovery across saves, start a single `minecraft pairswitch
 -watch` process before opening the world. Use the same credentials,
 `MINECRAFT_TEST_HOST` and `MINECRAFT_TEST_GUEST` as the one-shot command.

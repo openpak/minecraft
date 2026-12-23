@@ -477,3 +477,33 @@ In the other direction a diagnostic guest joined a Switch host with zero
 health. The host sent a 79-byte respawn followed by position and restored
 health to 20. The converted login and respawn parsed as complete Wii U
 packets with level 4. A Wii U guest still needs a live respawn test.
+
+### Automatic paired discovery
+
+Run one `minecraft pairauto` process on the trusted bridge instead of
+running the two directional watchers together. It takes no gathering ID.
+Set `MINECRAFT_WIIU_ACCOUNT` and `MINECRAFT_SWITCH_ACCOUNT` to the core
+account IDs of the players using those consoles. Both must have linked
+identities on both platforms and be mutual friends. Keep this pairing
+private. Other Wii U friends may see the Switch host's presence, but only
+the configured Wii U guest can use the route.
+
+Use the Wii U trial's listener, station, bind address, template and key
+settings. Supply `MINECRAFT_CORE_ADDRESS`, `MINECRAFT_CORE_INTERNAL_KEY`
+and `MINECRAFT_SWITCH_KEY` for presence and Switch world inspection.
+This mode uses the local Switch Edition listener on TCP 22312 and local
+Switch presence on TCP 20070. The regular relay must be running for Wii U
+guests. No general Switch mirroring or PS3 discovery is enabled by this command.
+
+The process polls every five seconds between sessions. When one player
+hosts, the other opens Play Game and selects Join. Close the world before
+swapping hosts. Conflicting hosts, ambiguous listings, occupied rooms and
+unsupported settings prevent selection. A Wii U host must use the tested
+saved Peaceful superflat fixture. A Switch host can use a supported
+survival save. Stop the watcher with SIGINT or SIGTERM.
+
+In a paired test, Harbor joined Quay's save, received 380 columns and
+mined and replaced dirt after an initial network error. The same process
+then discovered Harbor's normal survival save. Quay joined and mined
+stone without restarting either game. Allow time for the Join tab to
+refresh. It took about a minute in this test.

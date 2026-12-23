@@ -31,6 +31,8 @@ type SwitchListing struct {
 // SwitchHostTrial is a single disposable superflat world and two previously
 // verified linked accounts. The caller owns paired presence and removal.
 type SwitchHostTrial struct {
+	// In automatic mode stop offering the seat if the guest starts hosting.
+	GuestAvailable                      func(context.Context) bool
 	Console                             ConsoleJoin
 	WiiUHost                            uint32
 	URL, Key, HostAccount, GuestAccount string
@@ -170,6 +172,9 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 	renew := func() (bool, error) {
 		// Before the game connection starts, no station is monitoring
 		// the source world. Withdraw promptly when it closes or fills.
+		if done == nil && s.GuestAvailable != nil && !s.GuestAvailable(ctx) {
+			return false, errors.New("Switch guest unavailable")
+		}
 		if done == nil && s.Console.Nex.URL != "" {
 			worlds, e := s.Console.Nex.Gatherings(ctx)
 			if e != nil || PairedWiiUWorld(worlds, s.WiiUHost) != s.Console.Gathering {

@@ -264,12 +264,17 @@ func (w *WiiU) Withdraw(ctx context.Context, id string) error {
 	err := callJSON(ctx, w.HTTP, "DELETE", w.Nex+"/internal/minecraft/bridged/"+url.PathEscape(id), w.NexKey, nil, nil)
 	w.mu.Lock()
 	sid := w.pres[id]
-	delete(w.pres, id)
 	w.mu.Unlock()
 	if sid != "" && w.Presence != nil {
-		if e := w.Presence.Expire(ctx, sid); err == nil {
-			err = e
+		// Keep the session ID for the next withdrawal attempt on failure.
+		if e := w.Presence.Expire(ctx, sid); e != nil {
+			return errors.Join(err, e)
 		}
+		w.mu.Lock()
+		if w.pres[id] == sid {
+			delete(w.pres, id)
+		}
+		w.mu.Unlock()
 	}
 	return err
 }

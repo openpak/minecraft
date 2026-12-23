@@ -19,6 +19,8 @@ func main() {
 		err = serve()
 	case "joinprobe":
 		err = joinprobe()
+	case "pairauto":
+		err = pairAuto(os.Args[2:])
 	case "pairwiiu":
 		err = pairWiiU(os.Args[2:])
 	case "pairswitch":
@@ -36,7 +38,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("usage: minecraft [serve|joinprobe|switchworlds|joinswitch|pairswitch|pairwiiu|joinconsole|joinps3|healthcheck|version]")
+		err = fmt.Errorf("usage: minecraft [serve|joinprobe|switchworlds|joinswitch|pairswitch|pairwiiu|pairauto|joinconsole|joinps3|healthcheck|version]")
 	}
 	if err != nil {
 		slog.Error("minecraft", "err", err)
