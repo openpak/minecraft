@@ -76,8 +76,8 @@ func (s *wiiUHostSession) host(b []byte) error {
 		binary.LittleEndian.PutUint64(roster[33:], s.seat.Host)
 		binary.LittleEndian.PutUint64(roster[257:], s.seat.Guest)
 		roster[222], roster[445] = 16, 1
-		copy(roster[41:], s.stats.HostName)
-		copy(roster[265:], s.client.Name)
+		lce.PutSwitchPlayerName(roster[41:57], roster[77:141], s.stats.HostName)
+		lce.PutSwitchPlayerName(roster[265:281], roster[301:365], s.client.Name)
 		s.stats.HostHello = true
 		s.seat.Send(roster)
 		return nil

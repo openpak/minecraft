@@ -170,7 +170,14 @@ The station acknowledgement uses the final four bytes. The single-player
 FE test greeting uses little-endian 1 at offsets 1 and 5, a 32-byte
 synthetic ID at 9 and the name at 137. The FF reply was 1,793 bytes, with
 eight 224-byte rows starting at 1. The host and guest PIDs appeared at
-17 and 241, names at 41 and 265. This describes the two-player case.
+17 and 241. Each row has a narrow name at +40 and a UTF-32LE
+display name at +76. The first FE player instead has the narrow name
+at 137 and the wide name at 281. In the paired test the native Switch
+host echoed both fields into the guest FF row. Filling only the narrow
+field left a blank guest row on the Switch player list. Limit both
+fields to the same complete UTF-8 prefix of up to 16 bytes, stop at NUL
+and zero-fill unused bytes. Do not copy padding from console messages.
+This describes the two-player case.
 
 The E8/02 exchange confirmed network version 0x0780, big-endian in game
 packets. The 02 host record had a 32-byte player ID. The guest reached
@@ -206,7 +213,11 @@ For private capture replay, set `MC_SWITCH_STREAM` to a host channel 1
 stream beginning at a packet boundary and including spawn. Run
 `go test ./internal/lce/walk -run TestSwitchHostStream`.
 `TestSwitchLiveRelay` additionally takes `MC_SWITCH_TRIAL` (gathering ID)
-and the guest test settings. It uses a simulated Wii U client on loopback.
+and the guest test settings. Provide `MINECRAFT_RESOLVE_URL` and
+`MINECRAFT_RESOLVE_KEY` as for the relay. The test resolves both account
+IDs to distinct linked Wii U PIDs and verifies each reverse lookup and
+account name. The simulated Wii U client runs on loopback using those
+identities. Keep the actual guest offline for the duration.
 It requires login, spawn and at least 100 chunk messages within 30 seconds.
 Set `MC_SWITCH_HOLD=70s` for a sustained run. The timer starts after
 the spawn and chunk threshold. A later channel 1 packet must arrive

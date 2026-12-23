@@ -178,6 +178,7 @@ notifications and the superflat preview can still show incorrect text.
 For the opposite direction, run [the paired Switch client trial](docs/session-mapping.md#paired-switch-client-trial)
 with `minecraft pairwiiu -gathering ID` on a trusted bridge. Use
 `minecraft pairwiiu -watch` for repeated joins without a fixed deadline.
+Use v0.4.23 or later to show both linked names in the Switch player list.
 The watch checks the configured pair every five seconds between sessions.
 Stop it with SIGINT or SIGTERM. A Harbor
 guest joined a Quay host, mined and placed blocks, and rejoined after a

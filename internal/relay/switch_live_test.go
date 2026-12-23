@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/openpak/minecraft/internal/directory"
 	"github.com/openpak/minecraft/internal/lce"
 	"github.com/openpak/minecraft/internal/pia5"
 )
@@ -40,12 +42,36 @@ func TestSwitchLiveRelay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second+hold)
 	defer cancel()
 	g := SwitchGuest{Public: netip.MustParseAddrPort(os.Getenv("MINECRAFT_SERVICE_STATION")).Addr(), Bind: netip.MustParseAddrPort(os.Getenv("MINECRAFT_RELAY_ADDR")).Addr(), URL: os.Getenv("MINECRAFT_SWITCH_NEX_URL"), Key: os.Getenv("MINECRAFT_INTERNAL_KEY")}
-	router := &SwitchRouter{Context: ctx, Guest: g, Hello: lce.Tmpl("hello_ff.bin"), Resolve: func(_ context.Context, p uint32) (string, error) {
-		if p == 91 {
-			return os.Getenv("MINECRAFT_TEST_HOST"), nil
+	w := &directory.WiiU{ResolveURL: os.Getenv("MINECRAFT_RESOLVE_URL"), ResolveKey: os.Getenv("MINECRAFT_RESOLVE_KEY")}
+	if w.ResolveURL == "" || w.ResolveKey == "" {
+		t.Fatal("missing Wii U resolver settings")
+	}
+	linked := func(key string) (uint32, string) {
+		t.Helper()
+		account := os.Getenv(key)
+		if account == "" {
+			t.Fatalf("missing %s", key)
 		}
-		return os.Getenv("MINECRAFT_TEST_GUEST"), nil
-	}}
+		pid, err := w.ResolveAccount(ctx, account)
+		if err != nil {
+			t.Fatalf("no Wii U link for %s", key)
+		}
+		resolved, err := w.ResolvePID(ctx, pid)
+		if err != nil || resolved != account {
+			t.Fatalf("inconsistent Wii U identity for %s", key)
+		}
+		name, err := w.LinkedWiiUName(ctx, account, pid)
+		if err != nil {
+			t.Fatalf("missing Wii U name for %s", key)
+		}
+		return pid, name
+	}
+	hp, _ := linked("MINECRAFT_TEST_HOST")
+	gp, name := linked("MINECRAFT_TEST_GUEST")
+	if hp == gp {
+		t.Fatal("use two distinct linked accounts")
+	}
+	router := &SwitchRouter{Context: ctx, Guest: g, Hello: lce.Tmpl("hello_ff.bin"), Resolve: w.ResolvePID, HostName: w.LinkedWiiUName}
 	listen := func() net.PacketConn {
 		c, e := net.ListenPacket("udp4", "127.0.0.1:0")
 		if e != nil {
@@ -59,13 +85,13 @@ func TestSwitchLiveRelay(t *testing.T) {
 	r := &Relay{Conn: srv, Public: addr, Bridge: router}
 	key := make([]byte, 32)
 	rand.Read(key)
-	if _, err := r.Register(ctx, LegSpec{Gathering: 63, HostPID: 91, JoinerPID: 92, SessionKey: hex.EncodeToString(key), Game: "switch:" + gid + ":92"}); err != nil {
+	if _, err := r.Register(ctx, LegSpec{Gathering: 63, HostPID: hp, JoinerPID: gp, SessionKey: hex.EncodeToString(key), Game: "switch:" + gid + ":" + strconv.FormatUint(uint64(gp), 10)}); err != nil {
 		t.Fatal(err)
 	}
 	go r.Serve(ctx)
 	c, _ := pia5.NewCipher(key, 63)
-	j := &pia5.Joiner{Conn: cli, Host: addr, Self: netip.MustParseAddrPort(cli.LocalAddr().String()), PID: 92, HostPID: 91, Cipher: c, Joined: make(chan struct{})}
-	cl := &lce.Client{Name: "BridgeTest", PID: 92, HostPID: 91, Send: j.SendGame, Log: log}
+	j := &pia5.Joiner{Conn: cli, Host: addr, Self: netip.MustParseAddrPort(cli.LocalAddr().String()), PID: uint64(gp), HostPID: uint64(hp), Cipher: c, Joined: make(chan struct{})}
+	cl := &lce.Client{Name: name, PID: gp, HostPID: hp, Send: j.SendGame, Log: log}
 	j.OnGame = cl.OnGame
 	go j.Run(ctx)
 	select {
@@ -82,7 +108,7 @@ func TestSwitchLiveRelay(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		st := cl.Stats()
 		// Stats survive a disconnect. Never pass on a stale chunk count.
-		_, active := router.active.Load(uint32(92))
+		_, active := router.active.Load(gp)
 		seen = seen || active || st.HostHello
 		if seen && !active {
 			t.Fatalf("relay closed after %d chunks", st.Chunks)

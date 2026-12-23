@@ -268,3 +268,38 @@ func TestSwitchGuestInventory(t *testing.T) {
 		t.Fatal("inventory actions changed")
 	}
 }
+
+func TestSwitchRosterNames(t *testing.T) {
+	var ff []byte
+	s := wiiUHostSession{linkedName: "LinkedGuest", seat: SwitchSeat{Host: 1 << 45, Guest: 1 << 46, Send: func(b []byte) { ff = b }}}
+	s.client.PID, s.client.HostPID = 92, 91
+	s.client.Send = func([]byte) {}
+	if err := s.guest(lce.SwitchHello(s.seat.Guest, "Untrusted")); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 641)
+	b[0] = 0xff
+	binary.BigEndian.PutUint32(b[29:], 91)
+	binary.BigEndian.PutUint32(b[109:], 92)
+	copy(b[33:], "Host")
+	if err := s.host(b); err != nil || len(ff) != 1793 {
+		t.Fatal("missing roster", err)
+	}
+	for i, name := range []string{"Host", "LinkedGuest"} {
+		row := ff[1+i*224 : 1+(i+1)*224]
+		if switchName(row[40:56]) != name {
+			t.Fatal("wrong narrow name")
+		}
+		for j, r := range name {
+			if binary.LittleEndian.Uint32(row[76+j*4:]) != uint32(r) {
+				t.Fatal("wrong wide name")
+			}
+		}
+		if binary.LittleEndian.Uint32(row[76+len(name)*4:]) != 0 {
+			t.Fatal("missing terminator")
+		}
+	}
+	if ff[222] != 16 || ff[445] != 1 || binary.LittleEndian.Uint64(ff[257:]) != s.seat.Guest {
+		t.Fatal("identity or flags changed")
+	}
+}

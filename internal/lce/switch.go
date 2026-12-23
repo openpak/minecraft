@@ -2,6 +2,7 @@ package lce
 
 import (
 	"encoding/binary"
+	"unicode/utf8"
 
 	"github.com/openpak/minecraft/internal/lce/walk"
 )
@@ -21,7 +22,7 @@ func SwitchHello(pid uint64, name string) []byte {
 	b[0], b[1], b[5] = 0xfe, 1, 1
 	uid := SwitchUID(pid)
 	copy(b[9:41], uid[:])
-	copy(b[137:153], name)
+	PutSwitchPlayerName(b[137:153], b[281:345], name)
 	return b
 }
 
@@ -37,4 +38,22 @@ func SwitchLogin(pid uint64, name string) []byte {
 func SwitchPreLogin(name string) []byte {
 	b := binary.BigEndian.AppendUint16([]byte{0xe8}, walk.Switch.NetVersion())
 	return append(b, utf16be(name)...)
+}
+
+// PutSwitchPlayerName fills the narrow and UTF-32LE fields of a Switch
+// player. FE groups four narrow names before the wide names. FF places
+// the two fields at offsets 40 and 76 in each 224-byte row.
+// Keep the two forms aligned, including at the 16-byte nickname limit.
+func PutSwitchPlayerName(narrow, wide []byte, name string) {
+	clear(narrow)
+	clear(wide)
+	for len(name) > 0 && len(wide) >= 4 {
+		r, n := utf8.DecodeRuneInString(name)
+		if r == 0 || r == utf8.RuneError && n == 1 || n > len(narrow) {
+			break
+		}
+		copy(narrow, name[:n])
+		binary.LittleEndian.PutUint32(wide, uint32(r))
+		narrow, wide, name = narrow[n:], wide[4:], name[n:]
+	}
 }
