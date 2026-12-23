@@ -27,17 +27,15 @@ func pairSwitch() (err error) {
 		return errors.New("specify either -watch or a valid -gathering ID")
 	}
 	host, guest := os.Getenv("MINECRAFT_TEST_HOST"), os.Getenv("MINECRAFT_TEST_GUEST")
-	w := &directory.WiiU{Nex: os.Getenv("MINECRAFT_NEX_URL"), NexKey: os.Getenv("MINECRAFT_INTERNAL_KEY"), ResolveURL: os.Getenv("MINECRAFT_RESOLVE_URL"), ResolveKey: os.Getenv("MINECRAFT_RESOLVE_KEY")}
-	if host == "" || guest == "" || host == guest || w.Nex == "" || w.NexKey == "" || w.ResolveURL == "" || w.ResolveKey == "" || os.Getenv("MINECRAFT_CORE_ADDRESS") == "" || os.Getenv("MINECRAFT_CORE_INTERNAL_KEY") == "" {
+	if host == "" || guest == "" || host == guest {
 		return errors.New("missing pairing settings")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	pres, e := presence.Dial(os.Getenv("MINECRAFT_CORE_ADDRESS"), os.Getenv("MINECRAFT_CORE_INTERNAL_KEY"), w.ResolveURL, w.ResolveKey)
+	w, e := switchPublisher()
 	if e != nil {
-		return errors.New("presence unavailable")
+		return e
 	}
-	w.Presence = directory.CorePresence{Sessions: pres.Sessions}
 	pid, e := w.ResolveAccount(ctx, guest)
 	if e != nil {
 		return errors.New("guest has no Wii U account")
@@ -79,4 +77,45 @@ func pairSwitch() (err error) {
 		return nil
 	}
 	return errors.New("test world unavailable")
+}
+
+func switchPublisher() (*directory.WiiU, error) {
+	w := &directory.WiiU{Nex: os.Getenv("MINECRAFT_NEX_URL"), NexKey: os.Getenv("MINECRAFT_INTERNAL_KEY"), ResolveURL: os.Getenv("MINECRAFT_RESOLVE_URL"), ResolveKey: os.Getenv("MINECRAFT_RESOLVE_KEY")}
+	if w.Nex == "" || w.NexKey == "" || w.ResolveURL == "" || w.ResolveKey == "" || os.Getenv("MINECRAFT_CORE_ADDRESS") == "" || os.Getenv("MINECRAFT_CORE_INTERNAL_KEY") == "" {
+		return nil, errors.New("missing pairing settings")
+	}
+	pres, e := presence.Dial(os.Getenv("MINECRAFT_CORE_ADDRESS"), os.Getenv("MINECRAFT_CORE_INTERNAL_KEY"), w.ResolveURL, w.ResolveKey)
+	if e != nil {
+		return nil, errors.New("presence unavailable")
+	}
+	w.Presence = directory.CorePresence{Sessions: pres.Sessions}
+	return w, nil
+}
+
+// friendSwitch is deliberately separate from pairswitch. An absent guest
+// setting must never widen an existing pairing.
+func friendSwitch(args []string) error {
+	fs := flag.NewFlagSet("friendswitch", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	host := os.Getenv("MINECRAFT_SWITCH_ACCOUNT")
+	if fs.NArg() != 0 || host == "" || os.Getenv("MINECRAFT_TEST_GUEST") != "" || os.Getenv("MINECRAFT_WIIU_ACCOUNT") != "" {
+		return errors.New("friendswitch requires one Switch host and no guest configuration")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	w, err := switchPublisher()
+	if err != nil {
+		return err
+	}
+	pid, err := w.ResolveAccount(ctx, host)
+	if err != nil {
+		return errors.New("missing Wii U host identity")
+	}
+	if _, err = w.LinkedWiiUName(ctx, host, pid); err != nil {
+		return err
+	}
+	watcher := switchWatch{host: host, friends: true, sink: w}
+	return watcher.run(ctx, os.Getenv("MINECRAFT_SWITCH_NEX_URL"), os.Getenv("MINECRAFT_SWITCH_KEY"))
 }

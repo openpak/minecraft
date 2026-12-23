@@ -133,8 +133,12 @@ The host placed sand, the guest mined it, picked it up and replaced it.
 After more than five minutes the guest left through the menu. The host
 saved and reopened the world. The guest joined the new gathering and
 mined the same block again. A later reservation renewal failed with
-HTTP 409. This is a controlled two-player test. Unpaired discovery,
-long-session reliability and Switch guests in Wii U worlds remain open.
+HTTP 409. This is a controlled two-player test. See the later trials below for reverse hosting and longer sessions.
+
+For an opt-in Switch host with no preselected Wii U guest, use
+[`minecraft friendswitch`](docs/session-mapping.md#switch-host-with-direct-friends).
+Any eligible direct friend can take the guest slot. Keep using
+`pairswitch` or `pairauto` for a specific guest.
 
 To follow either console with one process, run `minecraft pairauto` on
 the trusted bridge. Set `MINECRAFT_WIIU_ACCOUNT` and

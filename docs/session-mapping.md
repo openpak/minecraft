@@ -478,6 +478,27 @@ health. The host sent a 79-byte respawn followed by position and restored
 health to 20. The converted login and respawn parsed as complete Wii U
 packets with level 4. A Wii U guest still needs a live respawn test.
 
+### Switch host with direct friends
+
+Run one `minecraft friendswitch` on the trusted bridge with the same
+listener, inspection, resolver and account core settings as
+`pairswitch -watch`. Set `MINECRAFT_SWITCH_ACCOUNT` to the host core ID.
+Unset `MINECRAFT_TEST_GUEST` and `MINECRAFT_WIIU_ACCOUNT`. Stop other
+watchers for this host first. Both players need linked identities on
+both systems. Use this only when the host wants any direct friend to join.
+
+Every five seconds the watcher looks for one eligible solo Switch world.
+The Wii U gathering stays friends-only. Its presence title is
+`g<gathering>` and the session endpoint is
+`minecraft:bridge:g<gathering>:switch:<world>:friends:<generation>`.
+Refreshes retain the generation. Withdrawal and relisting create a new one.
+The relay binds the gathering supplied by the Wii U listener, checks
+both linked names, direct friendship and the current session endpoint
+before attempting a Switch reservation. Missing or stale data denies
+admission. Switch still checks access and capacity. Occupancy withdraws
+the listing without ending play. Interrupt normally to stop discovery.
+Wii U hosts still require a configured Switch guest.
+
 ### Automatic paired discovery
 
 Run one `minecraft pairauto` process on the trusted bridge instead of

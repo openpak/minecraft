@@ -34,6 +34,7 @@ const (
 // Reporter publishes presence. A zero Reporter (or a nil one) does nothing, so the service runs without a core.
 type Reporter struct {
 	Sessions   accountv1.SessionsClient
+	Social     accountv1.SocialClient
 	ResolveURL string // nn-account's /internal/resolve/pid base, for Wii U PIDs
 	ResolveKey string
 	HTTP       *http.Client
@@ -58,7 +59,7 @@ func Dial(addr, coreKey, resolveURL, resolveKey string) (*Reporter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Reporter{Sessions: accountv1.NewSessionsClient(conn), ResolveURL: resolveURL, ResolveKey: resolveKey}, nil
+	return &Reporter{Social: accountv1.NewSocialClient(conn), Sessions: accountv1.NewSessionsClient(conn), ResolveURL: resolveURL, ResolveKey: resolveKey}, nil
 }
 
 func (r *Reporter) account(ctx context.Context, pid uint32) (string, error) {

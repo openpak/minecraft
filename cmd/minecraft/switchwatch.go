@@ -16,16 +16,20 @@ type switchListings interface {
 	Withdraw(context.Context, string) error
 }
 
-// Only the nominated pair participates. In particular Switch worlds never
+// Only the nominated host participates. Switch worlds never
 // enter the general directory, which would also mirror them to PS3.
 type switchWatch struct {
 	sink        switchListings
 	host        string
 	guest       uint32
+	friends     bool
 	current     directory.Game
 	renewed     time.Time
 	withdrawing bool
 }
+
+// Exactly one admission policy must be selected.
+func (w *switchWatch) validPolicy() bool { return w.friends != (w.guest != 0) }
 
 func (w *switchWatch) candidate(worlds []directory.SwitchWorld) directory.Game {
 	var found directory.Game
@@ -62,6 +66,9 @@ func (w *switchWatch) withdraw(ctx context.Context) error {
 }
 
 func (w *switchWatch) sync(ctx context.Context, worlds []directory.SwitchWorld, now time.Time) error {
+	if !w.validPolicy() {
+		return errors.New("select exactly one Switch guest policy")
+	}
 	game := w.candidate(worlds)
 	if w.current.ID != "" && (w.withdrawing || w.current.Ref != game.Ref) {
 		if err := w.withdraw(ctx); err != nil {
@@ -76,7 +83,11 @@ func (w *switchWatch) sync(ctx context.Context, worlds []directory.SwitchWorld, 
 		// refresh, including retries of a partially completed advertisement.
 		var generation [8]byte
 		rand.Read(generation[:])
-		game.ID = fmt.Sprintf("%s:%d:%x", game.ID, w.guest, generation)
+		if w.friends {
+			game.ID = fmt.Sprintf("%s:friends:%x", game.ID, generation)
+		} else {
+			game.ID = fmt.Sprintf("%s:%d:%x", game.ID, w.guest, generation)
+		}
 	} else {
 		game.ID = w.current.ID
 		if game == w.current && !w.renewed.IsZero() && now.Sub(w.renewed) < 30*time.Second {
@@ -97,7 +108,7 @@ func (w *switchWatch) sync(ctx context.Context, worlds []directory.SwitchWorld, 
 }
 
 func (w *switchWatch) run(ctx context.Context, url, key string) (err error) {
-	if url == "" || key == "" || w.host == "" || w.guest == 0 || w.sink == nil {
+	if url == "" || key == "" || w.host == "" || !w.validPolicy() || w.sink == nil {
 		return errors.New("incomplete Switch discovery settings")
 	}
 	defer func() {

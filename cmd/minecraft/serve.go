@@ -79,8 +79,15 @@ func serve() error {
 		}
 		hello, err := os.ReadFile(filepath.Join(env("MINECRAFT_LCE_TMPL_DIR", "/data/lce/tmpl"), "hello_ff.bin"))
 		if err == nil && len(hello) == 641 && hello[0] == 0xff {
-			rl.Bridge = &relay.SwitchRouter{Other: rl.Bridge, Context: ctx, Hello: hello, Resolve: wiiu.ResolvePID, HostName: wiiu.LinkedWiiUName,
+			router := &relay.SwitchRouter{Other: rl.Bridge, Context: ctx, Hello: hello, Resolve: wiiu.ResolvePID, HostName: wiiu.LinkedWiiUName,
 				Guest: relay.SwitchGuest{URL: env("MINECRAFT_SWITCH_NEX_URL", "http://127.0.0.1:22312"), Key: wiiu.NexKey, Public: public.Addr(), Bind: conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr()}}
+			if pres != nil {
+				core := directory.CorePresence{Sessions: pres.Sessions}
+				router.AllowFriend = func(ctx context.Context, game string, gathering uint32, host, guest string) bool {
+					return core.AllowsSwitchFriend(ctx, pres.Social, game, gathering, host, guest)
+				}
+			}
+			rl.Bridge = router
 		}
 	}
 	go func() {

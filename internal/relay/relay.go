@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openpak/minecraft/internal/directory"
 	"github.com/openpak/minecraft/internal/lce"
 	"github.com/openpak/minecraft/internal/pia5"
 	"github.com/openpak/minecraft/internal/presence"
@@ -117,7 +118,15 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 	if s.Game != "" && (r.Bridge == nil || s.JoinerPID == 0) {
 		return 0, fmt.Errorf("bridged leg %s: no bridge configured or no joiner_pid", s.Game)
 	}
-	if strings.HasPrefix(s.Game, "switch:") {
+	if directory.FriendWorld(s.Game) != 0 {
+		// Only the authenticated Wii U listener supplies this gathering. Do
+		// not accept a pre-qualified route from the request body.
+		router, ok := r.Bridge.(*SwitchRouter)
+		if !ok || router == nil || router.AllowFriend == nil || s.Gathering <= 0 || s.Gathering > 1<<32-1 || s.HostPID == 0 || s.HostPID == s.JoinerPID {
+			return 0, fmt.Errorf("invalid friend gathering")
+		}
+		s.Game = fmt.Sprintf("%s:%d", s.Game, s.Gathering)
+	} else if strings.HasPrefix(s.Game, "switch:") {
 		if _, err := trialID(s.Game, s.JoinerPID); err != nil {
 			return 0, err
 		}

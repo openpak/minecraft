@@ -19,7 +19,7 @@ type fakePresence struct {
 	n    int
 }
 
-func (f *fakePresence) Register(_ context.Context, account, title string, _ time.Duration) (string, error) {
+func (f *fakePresence) Register(_ context.Context, account, title, _ string, _ time.Duration) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
@@ -160,7 +160,7 @@ func TestWiiUWithdrawRetriesFailedExpiry(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
 	p := &retryPresence{}
-	sid, _ := p.Register(t.Context(), "host", "g123", time.Minute)
+	sid, _ := p.Register(t.Context(), "host", "g123", "", time.Minute)
 	w := WiiU{Nex: server.URL, Presence: p, pres: map[string]string{"switch:42": sid}}
 	if w.Withdraw(t.Context(), "switch:42") == nil {
 		t.Fatal("expiry failure ignored")

@@ -136,3 +136,37 @@ func TestSwitchWatchCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchFriendWatch(t *testing.T) {
+	s := new(testListings)
+	w := switchWatch{sink: s, host: "host"}
+	nx := []directory.SwitchWorld{survival()}
+	now := time.Now()
+	if w.sync(t.Context(), nx, now) == nil || len(s.ads) != 0 {
+		t.Fatal("missing guest widened the pair")
+	}
+	w.friends = true
+	w.guest = 92
+	if w.sync(t.Context(), nx, now) == nil {
+		t.Fatal("conflicting policy")
+	}
+	w.guest = 0
+	if err := w.sync(t.Context(), nx, now); err != nil {
+		t.Fatal(err)
+	}
+	id := w.current.ID
+	if directory.FriendWorld(id) != 42 || w.current.Settings.Visibility != directory.Friends {
+		t.Fatal("expected friend listing")
+	}
+	if err := w.sync(t.Context(), nil, now); err != nil || len(s.removed) != 1 || s.removed[0] != id {
+		t.Fatal("withdrawal", err)
+	}
+	if err := w.sync(t.Context(), nx, now); err != nil || id == w.current.ID {
+		t.Fatal("stale generation")
+	}
+	t.Setenv("MINECRAFT_SWITCH_ACCOUNT", "host")
+	t.Setenv("MINECRAFT_TEST_GUEST", "guest")
+	if err := friendSwitch(nil); err == nil || !strings.Contains(err.Error(), "no guest") {
+		t.Fatal("paired settings accepted")
+	}
+}

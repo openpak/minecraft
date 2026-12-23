@@ -13,21 +13,23 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/openpak/minecraft/internal/directory"
 	"github.com/openpak/minecraft/internal/lce"
 	"github.com/openpak/minecraft/internal/lce/walk"
 	"github.com/openpak/minecraft/internal/pia5"
 )
 
-// SwitchRouter accepts explicitly paired test listings only. The normal
+// SwitchRouter handles paired and explicitly friend-visible worlds. The normal
 // directory and its PS3 routes are independent of these temporary listings.
 type SwitchRouter struct {
-	Other    Bridge
-	Guest    SwitchGuest
-	Resolve  func(context.Context, uint32) (string, error)
-	HostName func(context.Context, string, uint32) (string, error)
-	Hello    []byte
-	Context  context.Context
-	active   sync.Map
+	Other       Bridge
+	AllowFriend func(context.Context, string, uint32, string, string) bool
+	Guest       SwitchGuest
+	Resolve     func(context.Context, uint32) (string, error)
+	HostName    func(context.Context, string, uint32) (string, error)
+	Hello       []byte
+	Context     context.Context
+	active      sync.Map
 }
 
 func trialID(game string, pid uint32) (uint32, error) {
@@ -44,22 +46,43 @@ func trialID(game string, pid uint32) (uint32, error) {
 	}
 	return 0, errors.New("no Switch pairing for this player")
 }
+
+type switchRoute struct {
+	gid       uint32
+	listing   string
+	gathering uint32
+}
+
+func (r *SwitchRouter) route(game string, host, pid uint32) (switchRoute, error) {
+	if pos := strings.LastIndexByte(game, ':'); pos > 0 {
+		if id := directory.FriendWorld(game[:pos]); id != 0 {
+			wu, err := strconv.ParseUint(game[pos+1:], 10, 32)
+			if err != nil || wu == 0 || host == 0 || pid == 0 || host == pid || r.AllowFriend == nil {
+				return switchRoute{}, errors.New("invalid Switch friend route")
+			}
+			return switchRoute{gid: id, listing: game[:pos], gathering: uint32(wu)}, nil
+		}
+	}
+	gid, err := trialID(game, pid)
+	return switchRoute{gid: gid}, err
+}
+
 func (r *SwitchRouter) Prepare(game string, host, pid uint32) error {
 	if !strings.HasPrefix(game, "switch:") && r.Other != nil {
 		return r.Other.Prepare(game, host, pid)
 	}
-	_, err := trialID(game, pid)
+	_, err := r.route(game, host, pid)
 	return err
 }
 func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), drop func()) (func([]byte), error) {
 	if !strings.HasPrefix(game, "switch:") && r.Other != nil {
 		return r.Other.Attach(game, host, pid, send, drop)
 	}
-	gid, err := trialID(game, pid)
+	route, err := r.route(game, host, pid)
 	if err != nil {
 		return nil, err
 	}
-	if host == pid || host == 0 || r.HostName == nil || len(r.Hello) != 641 {
+	if host == pid || host == 0 || r.Resolve == nil || r.HostName == nil || len(r.Hello) != 641 {
 		return nil, errors.New("invalid Switch pairing")
 	}
 	if _, loaded := r.active.LoadOrStore(pid, true); loaded {
@@ -72,7 +95,7 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 		defer drop()
 		defer cancel()
 		g := r.Guest
-		g.Gathering = gid
+		g.Gathering = route.gid
 		lookup, stop := context.WithTimeout(ctx, 8*time.Second)
 		defer stop()
 		var err error
@@ -82,6 +105,11 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 		if g.GuestAccount, err = r.Resolve(lookup, pid); err != nil {
 			return
 		}
+		if route.listing != "" {
+			if guest, err := r.HostName(lookup, g.GuestAccount, pid); err != nil || guest == "" || !r.AllowFriend(lookup, route.listing, route.gathering, g.HostAccount, g.GuestAccount) {
+				return
+			}
+		}
 		name, err := r.HostName(lookup, g.HostAccount, host)
 		if err != nil || name == "" {
 			slog.Warn("Switch host has no matching Wii U account name")
@@ -89,7 +117,7 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 		}
 		s := &switchSession{host: host, hostName: name, pid: pid, send: send, hello: r.Hello}
 		err = s.run(ctx, g, in)
-		slog.Info("Switch session ended", "gathering", gid,
+		slog.Info("Switch session ended", "gathering", route.gid,
 			"hello", s.name != "", "roster", s.greeted, "prelogin", s.prelogin, "login", s.login,
 			"spawn", s.spawn, "chunks", s.chunks, "positionAck", s.positionAck, "err", err)
 	}()

@@ -69,16 +69,16 @@ func (WiiUCodec) Settings(buf []byte) (s Settings, players int, ok bool) {
 
 // Presence publishes and withdraws the host's line in the account core (the live-session registry).
 type Presence interface {
-	Register(ctx context.Context, account, title string, lease time.Duration) (session string, err error)
+	Register(ctx context.Context, account, title, game string, lease time.Duration) (session string, err error)
 	Expire(ctx context.Context, session string) error
 }
 
 // CorePresence is Presence over the account core's Sessions service.
 type CorePresence struct{ Sessions accountv1.SessionsClient }
 
-func (c CorePresence) Register(ctx context.Context, account, title string, lease time.Duration) (string, error) {
+func (c CorePresence) Register(ctx context.Context, account, title, game string, lease time.Duration) (string, error) {
 	r, err := c.Sessions.RegisterSession(ctx, &accountv1.RegisterSessionRequest{AccountId: account, Namespace: "minecraft", TitleId: title,
-		EndpointRef: "minecraft:bridge:" + title, LeaseSeconds: int32(lease / time.Second), Client: "bridge"})
+		EndpointRef: presenceEndpoint(title, game), LeaseSeconds: int32(lease / time.Second), Client: "bridge"})
 	if err != nil {
 		return "", err
 	}
@@ -247,7 +247,7 @@ func (w *WiiU) Advertise(ctx context.Context, g Game) error {
 	if lease <= 0 {
 		lease = 90 * time.Second
 	}
-	sid, err := w.Presence.Register(ctx, g.HostAcct, "g"+strconv.FormatUint(uint64(res.Gathering), 10), lease)
+	sid, err := w.Presence.Register(ctx, g.HostAcct, "g"+strconv.FormatUint(uint64(res.Gathering), 10), g.ID, lease)
 	if err != nil {
 		return fmt.Errorf("presence: %w", err)
 	}
