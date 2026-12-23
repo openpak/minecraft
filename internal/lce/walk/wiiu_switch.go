@@ -41,6 +41,13 @@ func (h *WiiUHostToSwitch) Convert(p Packet) ([]byte, error) {
 	switch p.ID {
 	case 1:
 		return WiiUSurvivalLoginToSwitch(p, &h.IDs, h.Settings)
+	case 0x02:
+		return Translate(p, WiiU, Switch, &h.IDs), nil
+	// Shared host layouts observed in both survival streams. Keep an
+	// explicit list so a new packet cannot silently cross dialects.
+	case 0x00, 0x04, 0x05, 0x06, 0x08, 0x10, 0x1c, 0x23, 0x2b, 0x2c, 0x46, 0x67, 0x68, 0x9b,
+		0xa3, 0xa5, 0xa6, 0xc8, 0xc9, 0xca, 0xd6:
+		return p.Raw, nil
 	case 0x33, 0x35:
 		return WiiUTerrainToSwitch(p)
 	case 0x14:

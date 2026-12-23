@@ -295,3 +295,18 @@ the 17-byte three-change batch without data. Live Switch tests with a
 simulated guest exercised both forms as water spread through a channel
 in sand. The test checks stream continuity. Verify visible changes in
 both games separately.
+
+### Reverse channel 1 replay
+
+With MC_CAPTURE_DIR set to a Wii U survival capture, run
+`go test -v ./internal/lce/walk -run TestWiiUHostPacketsCapture`.
+The sample contained 15,009 packets. Of these, 13,863 parsed as Switch
+and produced identical Switch bytes after conversion back to Wii U and
+a second pass. The remaining 1,146 had unverified layouts (03, 09,
+1F, 20, 21, 26, 32, 3E, A4, D5, EA in hex). The replay counts them
+separately. A live adapter must handle them before forwarding the stream.
+
+TestSwitchHostStream checks the opposite round trip with the original
+UID pairs and six world settings from MC_SWITCH_STREAM. The 182-packet
+sample reproduced all 181 non-column packets byte for byte. Columns
+and expanded multi-block updates have separate tests.

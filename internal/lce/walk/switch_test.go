@@ -26,6 +26,7 @@ func TestSwitchHostStream(t *testing.T) {
 	}
 	var host SwitchHost
 	var spawn bool
+	var reverse WiiUHostToSwitch
 	for _, p := range packets {
 		out, e := host.Convert(p)
 		if e != nil {
@@ -34,6 +35,32 @@ func TestSwitchHostStream(t *testing.T) {
 		converted, tail, e := Walk(out, WiiU)
 		if e != nil || len(tail) != 0 || len(converted) == 0 {
 			t.Fatalf("id %x remaining %d/%d %v", p.ID, len(tail), len(out), e)
+		}
+		// Switch columns may use a shorter height. Compare their decoded
+		// contents separately from the byte-exact channel 1 packets.
+		if p.ID != 0x33 && p.ID != 0x34 {
+			if len(converted) != 1 {
+				t.Fatalf("expected a single packet for %x", p.ID)
+			}
+			w := converted[0]
+			if p.ID == 1 {
+				tail := p.Raw[len(p.Raw)-46:]
+				copy(reverse.Settings[:], tail[25:31])
+			}
+			if len(w.UIDs) != len(p.UIDs) {
+				t.Fatal("identity count changed")
+			}
+			for i, o := range w.UIDs {
+				reverse.IDs.Pair(w.Raw[o:o+20], p.Raw[p.UIDs[i]:p.UIDs[i]+32])
+			}
+			back, err := reverse.Convert(w)
+			if errors.Is(err, ErrUnknown) {
+				t.Logf("no reverse layout for %x", p.ID)
+				continue
+			}
+			if err != nil || !bytes.Equal(back, p.Raw) {
+				t.Fatalf("reverse replay id %x: %v", p.ID, err)
+			}
 		}
 		if p.ID == 0xd6 {
 			spawn = true
@@ -393,14 +420,14 @@ func TestWiiUHostPacketsCapture(t *testing.T) {
 	var host SwitchHost
 	reverse := WiiUHostToSwitch{Settings: [6]byte{0, 192, 0, 0, 0, 6}}
 	again := WiiUHostToSwitch{Settings: reverse.Settings}
+	unsupported := map[byte]int{}
 	counts := map[byte]int{}
 	for _, p := range packets {
-		switch p.ID {
-		case 1, 0x14, 0x17, 0x18, 0x1d, 0x22, 0x28:
-		default:
+		raw, err := reverse.Convert(p)
+		if errors.Is(err, ErrUnknown) {
+			unsupported[p.ID]++
 			continue
 		}
-		raw, err := reverse.Convert(p)
 		if err != nil {
 			t.Fatalf("id %x: %v", p.ID, err)
 		}
@@ -409,7 +436,7 @@ func TestWiiUHostPacketsCapture(t *testing.T) {
 			t.Fatalf("invalid Switch packet %x: %v", p.ID, err)
 		}
 		back, err := host.Convert(q)
-		if err != nil || p.Metadata == 0 && !bytes.Equal(back, p.Raw) {
+		if err != nil || p.ID != 0x33 && p.Metadata == 0 && !bytes.Equal(back, p.Raw) {
 			t.Fatalf("round trip %x: %v", p.ID, err)
 		}
 		restored, err := Next(back, WiiU)
@@ -422,8 +449,8 @@ func TestWiiUHostPacketsCapture(t *testing.T) {
 		}
 		counts[p.ID]++
 	}
-	t.Logf("converted %v", counts)
-	if counts[1] == 0 || counts[0x17] == 0 || counts[0x22] == 0 {
+	t.Logf("converted %v unsupported %v", counts, unsupported)
+	if counts[2] == 0 || counts[0xd6] == 0 || counts[1] == 0 || counts[0x17] == 0 || counts[0x22] == 0 {
 		t.Fatal("missing login, object spawn or teleport")
 	}
 }
