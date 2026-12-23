@@ -159,7 +159,9 @@ with `minecraft pairwiiu -gathering ID` on a trusted bridge. Use
 The watch checks the configured pair every five seconds between sessions.
 Stop it with SIGINT or SIGTERM. A Harbor
 guest joined a Quay host, mined and placed blocks, and rejoined after a
-save and reload. Only the tested Peaceful superflat fixture is eligible.
+save and reload. After a fatal fall the guest respawned at full health
+and resumed mining and placing blocks in the same session. Only the
+tested Peaceful superflat fixture is eligible.
 Normal survival terrain can contain unsupported block IDs and secondary
 layers. The experimental
 `relay.SwitchHostTrial` reserves a private Switch gathering on

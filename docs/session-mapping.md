@@ -419,8 +419,8 @@ dirt. The guest rejoined the running world and joined after a save and
 reload. Each completed run received 400 columns. The command rejected the
 stale gathering and completed with 544 packets against the current one.
 The host returned to one participant after exit. The preview showed
-Peaceful but described the level as Normal. A saved guest at zero health
-respawned on Wii U but lost the Switch connection and had to rejoin.
+Peaceful but described the level as Normal. Earlier builds lost the
+Switch connection when the guest respawned.
 General discovery, extended play and normal terrain remain unverified.
 
 On 2026-12-23 the watch found a newly opened Quay world. Both clients
@@ -429,3 +429,24 @@ served two successive visits to one gathering, withdrew the listing
 when Quay closed it and accepted the same guest on a new gathering
 after a save and reload. The process stayed running across all three
 visits. Harbor sometimes needed Play Game reopened to refresh Join.
+
+### Respawn interoperability
+
+In packet `09`, Switch Edition 1.0.17 includes six world settings after
+the level type, seed and next four bytes. Use the same settings as login.
+Wii U v688 instead appends a big-endian level value (4 for the tested
+flat world, 63 for default). Preserve the optional 32-byte position and
+rotation. In the flat case with position, the next packet (`D6`) starts
+at byte 77 on Wii U and 79 on Switch. Both offsets count from the ID.
+
+On 2026-12-23 Harbor joined a saved Peaceful superflat Quay world.
+After a fatal fall the guest sent `CD`, received the converted respawn
+and position, acknowledged with `87` and moved with `0D`. Health returned
+to 20. The guest mined, collected and placed dirt before leaving normally.
+The session delivered 400 columns. The bridge also forwards in-world
+guest sound events (`3E`) and host global entity events (`47`).
+
+In the other direction a diagnostic guest joined a Switch host with zero
+health. The host sent a 79-byte respawn followed by position and restored
+health to 20. The converted login and respawn parsed as complete Wii U
+packets with level 4. A Wii U guest still needs a live respawn test.

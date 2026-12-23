@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"os"
@@ -210,5 +211,28 @@ func TestSwitchGuestExit(t *testing.T) {
 	}
 	if err := s.stream(0, []byte{0, 0, 0xe2, 0}); err != nil || !s.left || len(sent) != 10 || sent[0] != 0xcd || sent[5] != 0xff {
 		t.Fatal("disconnect boundary", err)
+	}
+}
+
+func TestSwitchGuestSound(t *testing.T) {
+	sound := make([]byte, 34)
+	copy(sound, []byte{0x3e, 0xb0, 0x02, 0})
+	move := make([]byte, 26)
+	move[0] = 0x0b
+	var s wiiUHostSession
+	if err := s.stream(0, sound); err == nil {
+		t.Fatal("sound before spawn accepted")
+	}
+	s.stats.InWorld = true
+	var sent [][]byte
+	s.client.Send = func(b []byte) { sent = append(sent, b) }
+	if err := s.stream(0, sound[:2]); err != nil || len(sent) != 0 {
+		t.Fatalf("fragment: %v", err)
+	}
+	if err := s.stream(0, append(sound[2:], move...)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || !bytes.Equal(sent[0], append([]byte{0, 1}, sound...)) || !bytes.Equal(sent[1], append([]byte{0, 1}, move...)) {
+		t.Fatal("lost sound or following movement")
 	}
 }

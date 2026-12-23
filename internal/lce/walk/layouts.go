@@ -215,11 +215,17 @@ func clientPreLogin(r *rd) {
 func respawn(r *rd) {
 	r.skip(2)
 	r.str()
-	r.skip(8 + 1 + 1 + 2 + 4 + 1 + 1 + 8 + 1)
+	r.skip(8 + 1 + 1 + 2)
+	if r.d == Switch {
+		r.skip(6)
+	}
+	r.skip(4 + 1 + 1 + 8 + 1)
 	if r.u8() != 0 {
 		r.skip(24 + 8)
 	}
-	r.skip(4)
+	if r.d != Switch {
+		r.skip(4)
+	}
 }
 
 func addPlayer(r *rd) {

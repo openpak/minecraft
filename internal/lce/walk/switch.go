@@ -21,6 +21,8 @@ func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
 	ids := &h.IDs
 	b := p.Raw
 	switch p.ID {
+	case 0x09:
+		return convertRespawn(b, Switch, [6]byte{})
 	case 0x14:
 		delete(h.animals, int(binary.BigEndian.Uint32(b[1:])))
 		out := Translate(p, Switch, WiiU, ids)
@@ -76,7 +78,11 @@ func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
 		out := Translate(p, Switch, WiiU, ids)
 		n := len(out) - 46
 		out = append(out[:n+25], out[n+31:]...)
-		return append(out, 0, 0, 0, 63), nil
+		at := 7 + 2*int(binary.BigEndian.Uint16(b[5:]))
+		if at+2 > len(b) {
+			return nil, ErrBad
+		}
+		return binary.BigEndian.AppendUint32(out, worldLevel(b[at:])), nil
 	}
 	return Translate(p, Switch, WiiU, ids), nil
 }
