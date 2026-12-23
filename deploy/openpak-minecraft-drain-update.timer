@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for an idle Minecraft relay update every five minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

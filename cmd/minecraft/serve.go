@@ -104,6 +104,7 @@ func serve() error {
 			h(w, r)
 		}
 	}
+	mux.HandleFunc("POST /internal/drain", authed(drainHandler(rl)))
 	mux.HandleFunc("POST /internal/legs", authed(func(w http.ResponseWriter, r *http.Request) {
 		var s relay.LegSpec
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&s); err != nil {

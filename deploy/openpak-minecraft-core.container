@@ -12,7 +12,7 @@ NoNewPrivileges=true
 DropCapability=all
 ContainerName=openpak-minecraft-core
 Image=ghcr.io/openpak/minecraft:latest
-AutoUpdate=registry
+# Use openpak-minecraft-drain-update.timer so sessions survive new releases.
 Network=openpak.network
 # internal HTTP (the nex title registers the world's leg), loopback on the host
 PublishPort=127.0.0.1:20270:20270

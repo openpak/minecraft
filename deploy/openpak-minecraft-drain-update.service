@@ -1,0 +1,8 @@
+[Unit]
+Description=Update the Minecraft relay when idle
+After=openpak-minecraft-core.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/openpak/deploy/minecraft/drain-update.sh
+TimeoutStartSec=10min

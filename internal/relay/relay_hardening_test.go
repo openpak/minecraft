@@ -311,3 +311,60 @@ func TestPendingBridgePeerCleanupAndLegExpiry(t *testing.T) {
 	}
 	t.Fatalf("pending bridged peer leaked leg: %+v", r.Legs())
 }
+
+func TestRelayUpdateWindow(t *testing.T) {
+	r := new(Relay)
+	spec := LegSpec{Gathering: 42, HostPID: 13, SessionKey: strings.Repeat("12", 32)}
+	id, err := r.Register(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.BeginUpdate() || r.BeginUpdate() {
+		t.Fatal("idle registration should allow one updater")
+	}
+	if _, err = r.Register(t.Context(), spec); err == nil {
+		t.Fatal("registration during update")
+	}
+	addr := netip.MustParseAddrPort("127.0.0.1:31001")
+	if err = r.ProbeJoiner(42, addr); err == nil {
+		t.Fatal("probe during update")
+	}
+	r.peers[addr] = r.legs[id]
+	if r.legFor(nil, addr) != nil {
+		t.Fatal("packet during update")
+	}
+	r.drainingUntil = time.Now().Add(-time.Second)
+	if r.legFor(nil, addr) == nil {
+		t.Fatal("admission did not resume")
+	}
+	spec.JoinerPID = 92
+	if _, err = r.Register(t.Context(), spec); err != nil || r.BeginUpdate() {
+		t.Fatal("recent join must prevent restart", err)
+	}
+	r.lastJoin = time.Now().Add(-2 * time.Minute)
+	peer := &legPeer{}
+	r.legs[id].peers[addr] = peer
+	if r.BeginUpdate() {
+		t.Fatal("pending player dropped")
+	}
+	peer.attached = true
+	if r.BeginUpdate() {
+		t.Fatal("connected player dropped")
+	}
+	delete(r.legs[id].peers, addr)
+	if !r.BeginUpdate() {
+		t.Fatal("idle relay refused restart")
+	}
+}
+
+func TestRelayConcurrentUpdate(t *testing.T) {
+	for range 100 {
+		r := new(Relay)
+		ch := make(chan bool, 1)
+		go func() { ch <- r.BeginUpdate() }()
+		_, err := r.Register(t.Context(), LegSpec{Gathering: 42, HostPID: 13, JoinerPID: 92, SessionKey: strings.Repeat("12", 32)})
+		if (<-ch) != (err != nil) {
+			t.Fatal("update and join should be mutually exclusive")
+		}
+	}
+}

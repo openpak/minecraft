@@ -193,3 +193,37 @@ Run `go test ./internal/relay -run TestSwitchHostTrialUDP` to exercise
 both directions with a local Switch transport peer and a simulated game
 callback. The trial drops the reservation when a previously admitted guest leaves,
 including a disconnect during connection setup.
+
+## Updating an idle relay
+
+Use the Minecraft timer for rootless Podman deployments from v0.4.21.
+A registry auto-update can disconnect every player mid-session. For an
+existing installation, wait for an idle period, remove `AutoUpdate=registry`
+from this Quadlet only and start the v0.4.21 or newer image once. The
+running container must be recreated to drop its old auto-update label.
+Keep the system-wide Podman update policy for other services.
+
+From the checkout, install the updater as the relay service user.
+
+```sh
+install -Dm755 deploy/drain-update.sh "$HOME/openpak/deploy/minecraft/drain-update.sh"
+install -Dm644 -t "$HOME/.config/systemd/user" deploy/openpak-minecraft-drain-update.{service,timer}
+systemctl --user daemon-reload
+systemctl --user enable --now openpak-minecraft-drain-update.timer
+```
+
+Every five minutes the timer checks `ghcr.io/openpak/minecraft:latest`.
+For a new image it runs `minecraft drain` inside the current container.
+This command requires a loopback-accessible HTTP listener and calls the
+authenticated `POST /internal/drain` endpoint. A 409 defers the update
+while any relay peer is active or pending, during another update, or
+within one minute of a join attempt. A 204 pauses new admissions for
+45 seconds so the updater can restart the idle unit. The pause expires
+if the updater fails. Do not use this command as a health check.
+The guard covers relay peers. Keep independent pairing processes outside
+the service container. Manual restarts can still interrupt games.
+
+Check `journalctl --user -u openpak-minecraft-drain-update.service` for
+a deferred restart or failed health check. Run `deploy/test-drain.sh`
+with TMPDIR set to a scratch directory to test the updater with fake
+Podman and systemd commands.

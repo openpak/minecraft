@@ -76,11 +76,31 @@ type Relay struct {
 	PendingPeerTTL time.Duration      // how long an unattached bridged peer may linger before eviction (default min(60s, LegTTL))
 	Presence       *presence.Reporter // nil: players are not published to the account core
 
-	mu        sync.Mutex
-	unmatched map[netip.AddrPort]time.Time
-	legs      map[int64]*leg
-	peers     map[netip.AddrPort]*leg
-	next      int64
+	mu                      sync.Mutex
+	lastJoin, drainingUntil time.Time
+	unmatched               map[netip.AddrPort]time.Time
+	legs                    map[int64]*leg
+	peers                   map[netip.AddrPort]*leg
+	next                    int64
+}
+
+// BeginUpdate reserves a short restart window only on an idle relay.
+// Keep the decision under the same lock as admission. The lease lapses
+// automatically if the updater exits before systemd restarts the service.
+func (r *Relay) BeginUpdate() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	if now.Before(r.drainingUntil) || now.Sub(r.lastJoin) < time.Minute {
+		return false
+	}
+	for _, l := range r.legs {
+		if len(l.peers) > 0 {
+			return false
+		}
+	}
+	r.drainingUntil = now.Add(45 * time.Second)
+	return true
 }
 
 // Register adds a leg and returns its id.
@@ -103,6 +123,14 @@ func (r *Relay) Register(ctx context.Context, s LegSpec) (int64, error) {
 		}
 	}
 	r.mu.Lock()
+	if time.Now().Before(r.drainingUntil) {
+		r.mu.Unlock()
+		return 0, fmt.Errorf("relay updating")
+	}
+	// Routine world registration happens each minute even on idle servers.
+	if s.JoinerPID != 0 {
+		r.lastJoin = time.Now()
+	}
 	for _, l := range r.legs {
 		if l.spec.Gathering == s.Gathering && l.spec.HostPID == s.HostPID && string(l.key) == string(key) {
 			if s.Game != l.spec.Game {
@@ -203,6 +231,11 @@ func (r *Relay) ProbeJoiner(gathering int64, a netip.AddrPort) error {
 	var host *pia5.Host
 	for _, l := range r.legs {
 		if l.spec.Gathering == gathering {
+			if time.Now().Before(r.drainingUntil) {
+				r.mu.Unlock()
+				return fmt.Errorf("relay updating")
+			}
+			r.lastJoin = time.Now()
 			host = l.host
 		}
 	}
@@ -246,6 +279,9 @@ func (r *Relay) Serve(ctx context.Context) error {
 func (r *Relay) legFor(b []byte, from netip.AddrPort) *leg {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if time.Now().Before(r.drainingUntil) {
+		return nil
+	}
 	if l := r.peers[from]; l != nil {
 		return l
 	}
@@ -268,6 +304,7 @@ func (r *Relay) legFor(b []byte, from netip.AddrPort) *leg {
 					return nil
 				}
 			}
+			r.lastJoin = time.Now()
 			r.peers[from] = l
 			slog.Info("console connected", "leg", l.id, "peer", from.String())
 			if r.Store != nil {

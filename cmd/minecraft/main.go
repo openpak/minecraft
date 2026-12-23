@@ -33,12 +33,14 @@ func main() {
 		err = joinconsole()
 	case "joinps3":
 		err = joinps3()
+	case "drain":
+		err = drain()
 	case "healthcheck":
 		err = healthcheck()
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("usage: minecraft [serve|joinprobe|switchworlds|joinswitch|pairswitch|pairwiiu|pairauto|joinconsole|joinps3|healthcheck|version]")
+		err = fmt.Errorf("usage: minecraft [serve|joinprobe|switchworlds|joinswitch|pairswitch|pairwiiu|pairauto|joinconsole|joinps3|drain|healthcheck|version]")
 	}
 	if err != nil {
 		slog.Error("minecraft", "err", err)
