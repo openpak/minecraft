@@ -265,6 +265,11 @@ by the type byte. A value can contain FF, so the metadata terminator is
 recognized only at a field boundary. Packet length alone cannot confirm
 that the receiving game expects a particular type at a given index.
 
+For clientbound chat (0x03), Set Day and Set Night use template 93 on
+Switch 1.0.17 and 99 on Wii U v688. Both send flexible header 0x100
+and one VarInt (1000 or 14000 ticks). Only the template number changes.
+Do not apply a global offset to chat IDs. Death messages already agree.
+
 For paired sessions, a packet parsing error includes the last twelve
 complete packets on that channel as hexadecimal ID and decimal size in
 bytes, in order. Channel 0 is the Wii U guest stream. Channels 1 and 2

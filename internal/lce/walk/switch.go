@@ -21,6 +21,8 @@ func (h *SwitchHost) Convert(p Packet) ([]byte, error) {
 	ids := &h.IDs
 	b := p.Raw
 	switch p.ID {
+	case 0x03:
+		return timeAnnouncement(b, switchTime, wiiUTime), nil
 	case 0x09:
 		return convertRespawn(b, Switch, [6]byte{})
 	case 0x14:
@@ -224,4 +226,21 @@ func (animals *entityLayouts) position(r *rd, packet byte) bool {
 		return true
 	}
 	return false
+}
+
+const (
+	switchTime = 93
+	wiiUTime   = 99
+)
+
+// timeAnnouncement receives a complete ClientboundChat packet. Set Day and
+// Set Night share a template with one VarInt and no other flexible fields.
+// Template numbers overlap unrelated messages in the other edition.
+func timeAnnouncement(b []byte, from, to uint16) []byte {
+	if len(b) < 8 || binary.BigEndian.Uint16(b[1:]) != from || binary.BigEndian.Uint32(b[3:]) != 0x100 {
+		return b
+	}
+	out := append([]byte(nil), b...)
+	binary.BigEndian.PutUint16(out[1:], to)
+	return out
 }

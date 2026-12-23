@@ -52,6 +52,8 @@ func (h *WiiUHostToSwitch) Convert(p Packet) ([]byte, error) {
 		return WiiUSurvivalLoginToSwitch(p, &h.IDs, h.Settings)
 	case 0x09:
 		return convertRespawn(p.Raw, WiiU, h.Settings)
+	case 0x03:
+		return timeAnnouncement(p.Raw, wiiUTime, switchTime), nil
 	case 0x02:
 		return Translate(p, WiiU, Switch, &h.IDs), nil
 	// Shared host layouts observed in both survival streams. Keep an
@@ -62,7 +64,7 @@ func (h *WiiUHostToSwitch) Convert(p Packet) ([]byte, error) {
 	// Relative entity deltas and rotations are packed fields in both readers.
 	// Only the absolute coordinate packets below change width. Sound events
 	// have two variable-length fields before their fixed payload.
-	case 0x03, 0x12, 0x16, 0x1e, 0x1f, 0x20, 0x21, 0x26, 0x32, 0x36, 0x37, 0x3d, 0x3e, 0x3f, 0x84, 0xa4, 0xd5, 0xea:
+	case 0x12, 0x16, 0x1e, 0x1f, 0x20, 0x21, 0x26, 0x32, 0x36, 0x37, 0x3d, 0x3e, 0x3f, 0x84, 0xa4, 0xd5, 0xea:
 		return p.Raw, nil
 	case 0x34:
 		var out []byte

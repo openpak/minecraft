@@ -160,7 +160,10 @@ With v0.4.17 the Quay guest joined a friends-only Harbor survival world.
 It drowned, respawned at full health, mined stone, collected dirt and
 placed a block without reconnecting. The session carried 420 columns
 and lasted over five minutes. Use v0.4.18 or later for horse spawns and
-updates in either direction.
+updates in either direction. On the Switch superflat retest, the guest
+respawned twice and continued mining and placing blocks past five minutes.
+Use v0.4.19 or later for Set Day and Set Night notifications. Teleport
+notifications and the superflat preview can still show incorrect text.
 
 For the opposite direction, run [the paired Switch client trial](docs/session-mapping.md#paired-switch-client-trial)
 with `minecraft pairwiiu -gathering ID` on a trusted bridge. Use

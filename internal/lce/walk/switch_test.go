@@ -623,3 +623,36 @@ func TestSwitchHorseMetadata(t *testing.T) {
 	check(update, Switch, other)
 	check(other, WiiU, update)
 }
+
+func TestSwitchTimeAnnouncements(t *testing.T) {
+	for _, tc := range []struct {
+		sw, wu []byte
+		mapped bool
+	}{
+		{[]byte{3, 0, 93, 0, 0, 1, 0, 232, 7}, []byte{3, 0, 99, 0, 0, 1, 0, 232, 7}, true},
+		{[]byte{3, 0, 93, 0, 0, 1, 0, 176, 109}, []byte{3, 0, 99, 0, 0, 1, 0, 176, 109}, true},
+		// No time argument, a different template, or an extra string.
+		{[]byte{3, 0, 93, 0, 0, 0, 0}, []byte{3, 0, 99, 0, 0, 0, 0}, false},
+		{[]byte{3, 0, 92, 0, 0, 1, 0, 232, 7}, []byte{3, 0, 98, 0, 0, 1, 0, 232, 7}, false},
+		{[]byte{3, 0, 93, 0, 0, 1, 1, 0, 0, 232, 7}, []byte{3, 0, 99, 0, 0, 1, 1, 0, 0, 232, 7}, false},
+	} {
+		for _, d := range []Dialect{Switch, WiiU} {
+			src, want, convert := tc.sw, tc.wu, (&SwitchHost{}).Convert
+			if d == WiiU {
+				src, want, convert = tc.wu, tc.sw, (&WiiUHostToSwitch{}).Convert
+			}
+			if !tc.mapped {
+				want = src
+			}
+			in := bytes.Clone(src)
+			pkts, rest, err := Walk(in, d)
+			if err != nil || len(rest) != 0 || len(pkts) != 1 {
+				t.Fatalf("parse %x: %v", src, err)
+			}
+			got, err := convert(pkts[0])
+			if err != nil || !bytes.Equal(got, want) || !bytes.Equal(in, src) {
+				t.Errorf("%x got %x want %x err %v", src, got, want, err)
+			}
+		}
+	}
+}
