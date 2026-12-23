@@ -21,7 +21,11 @@ func convertRespawn(b []byte, from Dialect, settings [6]byte) ([]byte, error) {
 	}
 	// After the level type, seed and four common bytes, Switch carries
 	// the same six settings as login. Preserve the optional position intact.
-	at := 5 + 2*int(binary.BigEndian.Uint16(b[3:])) + 12
+	n := int16(binary.BigEndian.Uint16(b[3:]))
+	if n < 0 {
+		return nil, ErrBad
+	}
+	at := 5 + 2*int(n) + 12
 	level := worldLevel(b[3:])
 	out := make([]byte, 0, len(b)+2)
 	out = append(out, b[:at]...)

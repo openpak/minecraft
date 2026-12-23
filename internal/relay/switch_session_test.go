@@ -53,3 +53,24 @@ func TestSwitchPacketHistory(t *testing.T) {
 		t.Fatalf("channel histories mixed: %q", got)
 	}
 }
+
+func TestSwitchHostPreLogin(t *testing.T) {
+	var out []byte
+	s := switchSession{greeted: true, hostName: "Host", send: func(b []byte) { out = b }}
+	s.hostUID[0] = 42
+	b := []byte{0, 1, 2, 7, 128, 0, 16}
+	for range 16 {
+		b = append(b, 0, 'a')
+	}
+	b = append(b, 5, 0, 0, 0, 7, 1)
+	b = append(b, make([]byte, 32+28)...)
+	b[len(b)-60] = 1
+	b[len(b)-1] = 9
+	if err := s.fromHost(b); err != nil {
+		t.Fatal(err)
+	}
+	p, err := walk.Next(out[2:], walk.WiiU)
+	if err != nil || len(p.Raw) != len(out)-2 || len(p.UIDs) != 1 || p.UIDs[0] != 19 || string(p.Raw[5:13]) != "\x00H\x00o\x00s\x00t" || p.Raw[19] != 42 || p.Raw[13] != 5 || out[len(out)-1] != 9 {
+		t.Fatalf("invalid host pre-login: %v", err)
+	}
+}

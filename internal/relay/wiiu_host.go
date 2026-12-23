@@ -203,16 +203,10 @@ func (s *wiiUHostSession) toGuest(p walk.Packet) ([]byte, error) {
 	case 2:
 		// Switch checks the host account as a UTF-16 hexadecimal string.
 		// Wii U supplies a display name in the same position.
-		off := 5 + 2*int(binary.BigEndian.Uint16(out[3:]))
-		if off+6 != p.UIDs[0] || off > len(out) {
-			return nil, walk.ErrBad
+		out, err = hostPreLogin(out, p.UIDs[0], fmt.Sprintf("%016x", s.seat.Host))
+		if err != nil {
+			return nil, err
 		}
-		header := append([]byte(nil), out[:3]...)
-		header = binary.BigEndian.AppendUint16(header, 16)
-		for _, c := range fmt.Sprintf("%016x", s.seat.Host) {
-			header = binary.BigEndian.AppendUint16(header, uint16(c))
-		}
-		out = append(header, out[off:]...)
 		s.stats.PreLogin = true
 	case 1:
 		s.stats.Login = true

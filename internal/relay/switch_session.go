@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/openpak/minecraft/internal/lce"
 	"github.com/openpak/minecraft/internal/lce/walk"
@@ -131,7 +132,7 @@ type switchSession struct {
 	host, pid                       uint32
 	hello                           []byte
 	send                            func([]byte)
-	name                            string
+	name, hostName                  string
 	hostUID, guestUID               [20]byte
 	world                           walk.SwitchHost
 	buffers                         [3][]byte
@@ -268,7 +269,8 @@ func (s *switchSession) fromHost(b []byte) error {
 		copy(s.hostUID[:], b[1:21])
 		copy(ff[1:21], s.hostUID[:])
 		binary.BigEndian.PutUint32(ff[29:], s.host)
-		putSwitchName(ff[33:57], switchName(b[41:57]))
+		s.hostName = switchName(b[41:57])
+		putSwitchName(ff[33:57], s.hostName)
 		copy(ff[81:101], s.guestUID[:])
 		binary.BigEndian.PutUint32(ff[109:], s.pid)
 		putSwitchName(ff[113:137], s.name)
@@ -311,6 +313,14 @@ func (s *switchSession) fromHost(b []byte) error {
 		if err != nil {
 			return fmt.Errorf("Switch packet %02x: %w", p.ID, err)
 		}
+		if p.ID == 2 {
+			// Native Wii U pre-login repeats the display name from the roster.
+			// Switch sends an account string here. Keep the paired UID and flags.
+			out, err = hostPreLogin(out, p.UIDs[0], s.hostName)
+			if err != nil {
+				return err
+			}
+		}
 		batch = append(batch, out...)
 	}
 	for len(batch) > 0 {
@@ -325,3 +335,21 @@ func switchName(b []byte) string {
 	return name
 }
 func putSwitchName(b []byte, s string) { clear(b); copy(b, s) }
+
+// Only replace the length-prefixed host string. The six bytes before the
+// first UID include the count and must stay in the host's dialect layout.
+func hostPreLogin(b []byte, uid int, name string) ([]byte, error) {
+	if len(b) < 5 || name == "" {
+		return nil, walk.ErrBad
+	}
+	off := 5 + 2*int(binary.BigEndian.Uint16(b[3:]))
+	if off+6 != uid || uid > len(b) {
+		return nil, walk.ErrBad
+	}
+	units := utf16.Encode([]rune(name))
+	out := binary.BigEndian.AppendUint16(append([]byte(nil), b[:3]...), uint16(len(units)))
+	for _, c := range units {
+		out = binary.BigEndian.AppendUint16(out, c)
+	}
+	return append(out, b[off:]...), nil
+}

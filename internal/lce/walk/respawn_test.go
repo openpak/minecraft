@@ -89,3 +89,13 @@ func TestSwitchFlatLogin(t *testing.T) {
 		t.Fatalf("flat login level: %v", err)
 	}
 }
+
+func TestSwitchRespawnInvalidTypeLength(t *testing.T) {
+	for d, size := range map[Dialect]int{WiiU: 37, Switch: 39} {
+		b := make([]byte, size)
+		b[0], b[3], b[4] = 9, 255, 255
+		if _, err := convertRespawn(b, d, [6]byte{}); err == nil {
+			t.Fatal("negative level type length accepted")
+		}
+	}
+}

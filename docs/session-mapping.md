@@ -341,6 +341,16 @@ offset 25. Each 224-byte FF roster slot has the same account at offsets
 hexadecimal UTF-16BE characters. A Wii U display name in that field
 causes Switch Edition to reject even a confirmed friend.
 
+In the opposite direction the native Wii U capture repeats the host
+display name from the FF roster in 02. Use the validated Switch roster
+name for both strings on Wii U. Preserve the UID mapping, account checks
+and flags. Reject missing names and inconsistent UID offsets.
+
+During the v0.4.15 control, a Wii U guest saw a friends-only error after
+02 on both a Switch superflat world and a normal survival world. The
+session ended with `prelogin=true`, `login=false` and zero columns.
+Separate connection timeouts occurred before the roster arrived.
+
 The default Quay superflat test used byte C9 at offset 195 on creation
 and 88 on reload at Peaceful difficulty. The caller must explicitly
 select superflat. Its login ends in sea level 4. Normal survival requires
