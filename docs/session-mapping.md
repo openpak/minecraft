@@ -342,9 +342,15 @@ hexadecimal UTF-16BE characters. A Wii U display name in that field
 causes Switch Edition to reject even a confirmed friend.
 
 In the opposite direction the native Wii U capture repeats the host
-display name from the FF roster in 02. Use the validated Switch roster
-name for both strings on Wii U. Preserve the UID mapping, account checks
-and flags. Reject missing names and inconsistent UID offsets.
+account name from FF in 02. Each 80-byte FF row has a PID at +28, a
+narrow account name at +32 and a separate UTF-16BE display name at +54.
+The Switch nickname belongs in the display field. At attachment resolve
+the Switch host's linked Wii U name using
+`GET /internal/wiiu-nnid?account_id=...` on `MINECRAFT_RESOLVE_URL`
+with the existing resolver key. Require the returned PID to match the
+advertised host. A missing link, shadow record or PID mismatch stops the
+join. Use the verified account name in the roster and 02. Preserve UID
+mapping, friendship checks and flags.
 
 During the v0.4.15 control, a Wii U guest saw a friends-only error after
 02 on both a Switch superflat world and a normal survival world. The

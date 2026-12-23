@@ -120,7 +120,10 @@ this route. Interrupt normally to withdraw it, or let it expire after
 
 The relay uses `MINECRAFT_SWITCH_NEX_URL` (default loopback TCP 22312),
 `MINECRAFT_INTERNAL_KEY`, the configured relay interface and the existing
-641-byte Wii U response template. The normal directory does not publish
+641-byte Wii U response template. The Switch host must have a linked
+Wii U account. The relay checks the account name and PID together at
+join time using the existing Wii U resolver. A shadow entry lacks that
+identity. The normal directory does not publish
 Switch worlds. The paired route is experimental. See
 [session mapping](docs/session-mapping.md#switch-edition-game-transport).
 

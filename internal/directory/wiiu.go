@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -136,6 +137,29 @@ func (w *WiiU) resolvePID(ctx context.Context, pid uint32) (string, error) {
 // ResolvePID is the OpenPak account behind a Wii U PID.
 func (w *WiiU) ResolvePID(ctx context.Context, pid uint32) (string, error) {
 	return w.resolvePID(ctx, pid)
+}
+
+// LinkedWiiUName requires a live Wii U account link. Presence-only shadow
+// users have a PID but no account name to put in a native player roster.
+func (w *WiiU) LinkedWiiUName(ctx context.Context, account string, pid uint32) (string, error) {
+	var out struct {
+		Name string `json:"nnid"`
+		PID  uint32 `json:"pid"`
+	}
+	invalid := errors.New("linked Wii U host identity unavailable")
+	if account == "" || pid == 0 {
+		return "", invalid
+	}
+	endpoint := w.ResolveURL + "/internal/wiiu-nnid?account_id=" + url.QueryEscape(account)
+	if err := callJSON(ctx, w.HTTP, http.MethodGet, endpoint, "", nil, &out, "X-Internal-Key", w.ResolveKey); err != nil || out.PID != pid || len(out.Name) == 0 || len(out.Name) > 16 {
+		return "", invalid
+	}
+	for _, c := range out.Name {
+		if c < 0x21 || c > 0x7e {
+			return "", invalid
+		}
+	}
+	return out.Name, nil
 }
 
 func (w *WiiU) ResolveAccount(ctx context.Context, account string) (uint32, error) {

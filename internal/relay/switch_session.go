@@ -21,12 +21,13 @@ import (
 // SwitchRouter accepts explicitly paired test listings only. The normal
 // directory and its PS3 routes are independent of these temporary listings.
 type SwitchRouter struct {
-	Other   Bridge
-	Guest   SwitchGuest
-	Resolve func(context.Context, uint32) (string, error)
-	Hello   []byte
-	Context context.Context
-	active  sync.Map
+	Other    Bridge
+	Guest    SwitchGuest
+	Resolve  func(context.Context, uint32) (string, error)
+	HostName func(context.Context, string, uint32) (string, error)
+	Hello    []byte
+	Context  context.Context
+	active   sync.Map
 }
 
 func trialID(game string, pid uint32) (uint32, error) {
@@ -58,7 +59,7 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 	if err != nil {
 		return nil, err
 	}
-	if host == pid || host == 0 || len(r.Hello) != 641 {
+	if host == pid || host == 0 || r.HostName == nil || len(r.Hello) != 641 {
 		return nil, errors.New("invalid Switch pairing")
 	}
 	if _, loaded := r.active.LoadOrStore(pid, true); loaded {
@@ -81,7 +82,12 @@ func (r *SwitchRouter) Attach(game string, host, pid uint32, send func([]byte), 
 		if g.GuestAccount, err = r.Resolve(lookup, pid); err != nil {
 			return
 		}
-		s := &switchSession{host: host, pid: pid, send: send, hello: r.Hello}
+		name, err := r.HostName(lookup, g.HostAccount, host)
+		if err != nil || name == "" {
+			slog.Warn("Switch host has no matching Wii U account name")
+			return
+		}
+		s := &switchSession{host: host, hostName: name, pid: pid, send: send, hello: r.Hello}
 		err = s.run(ctx, g, in)
 		slog.Info("Switch session ended", "gathering", gid,
 			"hello", s.name != "", "roster", s.greeted, "prelogin", s.prelogin, "login", s.login,
@@ -269,11 +275,17 @@ func (s *switchSession) fromHost(b []byte) error {
 		copy(s.hostUID[:], b[1:21])
 		copy(ff[1:21], s.hostUID[:])
 		binary.BigEndian.PutUint32(ff[29:], s.host)
-		s.hostName = switchName(b[41:57])
-		putSwitchName(ff[33:57], s.hostName)
+		// Each Wii U row has separate account and Mii names. The Switch
+		// nickname is display text only. Never use it as the account name.
+		if s.hostName == "" {
+			return errors.New("missing linked Wii U host name")
+		}
+		putSwitchName(ff[33:55], s.hostName)
+		putRosterDisplay(ff[55:77], switchName(b[41:57]))
 		copy(ff[81:101], s.guestUID[:])
 		binary.BigEndian.PutUint32(ff[109:], s.pid)
-		putSwitchName(ff[113:137], s.name)
+		putSwitchName(ff[113:135], s.name)
+		putRosterDisplay(ff[135:157], s.name)
 		s.greeted = true
 		s.send(ff)
 		return nil
@@ -314,7 +326,7 @@ func (s *switchSession) fromHost(b []byte) error {
 			return fmt.Errorf("Switch packet %02x: %w", p.ID, err)
 		}
 		if p.ID == 2 {
-			// Native Wii U pre-login repeats the display name from the roster.
+			// Native Wii U pre-login repeats the account name from the roster.
 			// Switch sends an account string here. Keep the paired UID and flags.
 			out, err = hostPreLogin(out, p.UIDs[0], s.hostName)
 			if err != nil {
@@ -352,4 +364,23 @@ func hostPreLogin(b []byte, uid int, name string) ([]byte, error) {
 		out = binary.BigEndian.AppendUint16(out, c)
 	}
 	return append(out, b[off:]...), nil
+}
+
+// A Mii name occupies ten UTF-16BE units followed by a terminator.
+func putRosterDisplay(dst []byte, name string) {
+	clear(dst)
+	for _, r := range name {
+		n := utf16.RuneLen(r)
+		if len(dst) < 2*(n+1) {
+			break
+		}
+		if n == 2 {
+			hi, lo := utf16.EncodeRune(r)
+			binary.BigEndian.PutUint16(dst, uint16(hi))
+			dst = dst[2:]
+			r = lo
+		}
+		binary.BigEndian.PutUint16(dst, uint16(r))
+		dst = dst[2:]
+	}
 }

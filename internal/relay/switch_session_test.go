@@ -17,7 +17,7 @@ func TestSwitchPair(t *testing.T) {
 		t.Fatal("unexpected pairing decision")
 	}
 	var out []byte
-	s := switchSession{station: &pia5.Joiner{HostPID: 1 << 45, PID: 1 << 48}, host: 91, pid: 92, name: "Guest", hello: make([]byte, 641), send: func(b []byte) { out = b }}
+	s := switchSession{station: &pia5.Joiner{HostPID: 1 << 45, PID: 1 << 48}, host: 91, pid: 92, hostName: "LinkedHost", name: "Guest", hello: make([]byte, 641), send: func(b []byte) { out = b }}
 	roster := make([]byte, 1793)
 	roster[0] = 0xff
 	if s.fromHost(roster) == nil {
@@ -26,7 +26,7 @@ func TestSwitchPair(t *testing.T) {
 	binary.LittleEndian.PutUint64(roster[17:], s.station.HostPID)
 	binary.LittleEndian.PutUint64(roster[241:], s.station.PID)
 	copy(roster[41:], "Host")
-	if s.fromHost(roster) != nil || len(out) != 641 || binary.BigEndian.Uint32(out[109:]) != 92 || switchName(out[33:57]) != "Host" {
+	if s.fromHost(roster) != nil || len(out) != 641 || binary.BigEndian.Uint32(out[109:]) != 92 || switchName(out[33:55]) != "LinkedHost" || string(out[55:65]) != "\x00H\x00o\x00s\x00t\x00\x00" || out[77] != 0 || switchName(out[113:135]) != "Guest" {
 		t.Fatal("Wii U roster mismatch")
 	}
 }
