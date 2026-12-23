@@ -172,22 +172,33 @@ type Out func(to netip.AddrPort, h Header, nonce [8]byte, msgs []Message)
 
 // Host answers joiners as the station they believe hosts a gathering.
 type Host struct {
-	mu      sync.Mutex
-	cipher  *Cipher
-	Self    netip.AddrPort // public address
-	PID     uint32         // the PID the gathering's station URL names
-	CID     uint32
-	RVCID   uint32
-	start   time.Time
-	nonce   [8]byte
-	out     Out
-	peers   map[netip.AddrPort]*Peer
-	Log     *slog.Logger
-	NewPeer func(p *Peer) // called for the first packet from a new address
+	mu          sync.Mutex
+	cipher      *Cipher
+	Self        netip.AddrPort // public address
+	switchGuest uint64
+	PID         uint64 // the PID the gathering's station URL names
+	CID         uint32
+	RVCID       uint32
+	start       time.Time
+	nonce       [8]byte
+	out         Out
+	peers       map[netip.AddrPort]*Peer
+	Log         *slog.Logger
+	NewPeer     func(p *Peer) // called for the first packet from a new address
+}
+
+// NewSwitchHost limits a Switch-facing station to one linked pair.
+func NewSwitchHost(c *Cipher, self netip.AddrPort, host, guest uint64, out Out) *Host {
+	if host == 0 || guest == 0 || host == guest {
+		return nil
+	}
+	h := NewHost(c, self, 0, out)
+	h.PID, h.switchGuest = host, guest
+	return h
 }
 
 func NewHost(c *Cipher, self netip.AddrPort, pid uint32, out Out) *Host {
-	h := &Host{cipher: c, Self: self, PID: pid, RVCID: HostRVCID, start: time.Now(), out: out, peers: map[netip.AddrPort]*Peer{}, Log: slog.Default()}
+	h := &Host{cipher: c, Self: self, PID: uint64(pid), RVCID: HostRVCID, start: time.Now(), out: out, peers: map[netip.AddrPort]*Peer{}, Log: slog.Default()}
 	var r [8]byte
 	rand.Read(r[:])
 	h.CID = binary.BigEndian.Uint32(r[:4])
@@ -206,7 +217,7 @@ func (h *Host) SetRVCID(v uint32) {
 func (h *Host) ms() uint64 { return uint64(time.Since(h.start).Milliseconds()) }
 
 func (h *Host) pub() Loc {
-	return Loc{Addr: h.Self, PID: uint64(h.PID), CID: h.CID, RVCID: h.RVCID, NATType: 3}
+	return Loc{Addr: h.Self, PID: h.PID, CID: h.CID, RVCID: h.RVCID, NATType: 3}
 }
 func (h *Host) priv() Loc { l := h.pub(); l.NATType = 0; return l }
 
@@ -223,11 +234,11 @@ func (p *Peer) emit(msgs ...Message) {
 }
 
 func (p *Peer) station(payload []byte) Message {
-	return Message{Flags: 1, Src: uint64(p.h.PID), Proto: ProtoStation, Payload: payload}
+	return Message{Flags: 1, Src: p.h.PID, Proto: ProtoStation, Payload: payload}
 }
 
 func (p *Peer) conn(proto, port uint8, payload []byte) Message {
-	return Message{Flags: 1, Dest: 2, Src: uint64(p.h.PID), Proto: proto, Port: port, Payload: payload}
+	return Message{Flags: 1, Dest: 2, Src: p.h.PID, Proto: proto, Port: port, Payload: payload}
 }
 
 func (h *Host) peer(a netip.AddrPort) *Peer {
@@ -249,7 +260,7 @@ func (h *Host) peer(a netip.AddrPort) *Peer {
 func (p *Peer) probe() {
 	h := p.h
 	for i := uint64(0); i < 2; i++ {
-		p.emit(Message{Flags: 9, Src: uint64(h.PID), Proto: ProtoProbe, Port: 1, Payload: probePayload(h.RVCID, probeRequest, uint64(h.CID)<<8+i)})
+		p.emit(Message{Flags: 9, Src: h.PID, Proto: ProtoProbe, Port: 1, Payload: probePayload(h.RVCID, probeRequest, uint64(h.CID)<<8+i)})
 	}
 }
 
@@ -348,13 +359,16 @@ func (h *Host) HandleMessages(from netip.AddrPort, hd Header, msgs []Message) {
 
 func (p *Peer) message(m Message) {
 	h := p.h
+	if h.switchGuest != 0 && !p.connected && (m.Proto == ProtoReliable || (m.Proto == ProtoSession && m.Port != 0)) {
+		return
+	}
 	switch m.Proto {
 	case ProtoKeepAlive:
 		// One-way empty transport keepalive (KeepAliveSender::Update, rpx 0x03560df8); no reply expected.
 	case ProtoProbe:
 		if m.Port == 1 && len(m.Payload) >= 16 {
 			// the sender's token comes back
-			p.emit(Message{Flags: 9, Src: uint64(h.PID), Proto: ProtoProbe, Port: 2, Payload: probePayload(h.RVCID, probeReply, binary.BigEndian.Uint64(m.Payload[8:16]))})
+			p.emit(Message{Flags: 9, Src: h.PID, Proto: ProtoProbe, Port: 2, Payload: probePayload(h.RVCID, probeReply, binary.BigEndian.Uint64(m.Payload[8:16]))})
 		}
 	case ProtoRTT:
 		if len(m.Payload) >= 16 && m.Payload[3] == 0 {
@@ -391,7 +405,14 @@ func (p *Peer) stationMsg(pl []byte) {
 	switch pl[0] {
 	case 1:
 		r, ok := parseConnRequest(pl)
-		if !ok || r.Inverse || r.Public.PID>>32 != 0 || r.Private.PID>>32 != 0 || r.DestPID>>32 != 0 {
+		if !ok || r.Inverse || h == nil {
+			return
+		}
+		if h.switchGuest != 0 {
+			if r.Public.PID != h.switchGuest || r.Private.PID != h.switchGuest || r.DestPID != h.PID {
+				return
+			}
+		} else if r.Public.PID>>32 != 0 || r.Private.PID>>32 != 0 || r.DestPID>>32 != 0 {
 			return
 		}
 		p.req, p.haveReq = r, true

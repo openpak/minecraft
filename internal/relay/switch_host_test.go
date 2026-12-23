@@ -1,0 +1,100 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openpak/minecraft/internal/pia5"
+)
+
+func TestSwitchHostTrialUDP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	bind := func() *net.UDPConn {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	hc, gc := bind(), bind()
+	host, guest := hc.LocalAddr().(*net.UDPAddr).AddrPort(), gc.LocalAddr().(*net.UDPAddr).AddrPort()
+	a := switchAdmission{Host: 1<<45 | 33, Guest: 1<<46 | 44, Gathering: 123, Key: make([]byte, 32), AppField: "field"}
+	var released, admitted atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Gathering uint32
+			Port      uint16
+			Lease     string
+		}
+		if r.URL.Path != "/internal/minecraft/host" || r.Header.Get("Authorization") != "Bearer test" || json.NewDecoder(r.Body).Decode(&q) != nil || q.Gathering != 77 || q.Port != host.Port() || len(q.Lease) != 32 {
+			t.Error("bad request")
+			w.WriteHeader(400)
+			return
+		}
+		if r.Method == "DELETE" {
+			released.Store(true)
+			w.WriteHeader(204)
+			return
+		}
+		b := a
+		b.Joined = admitted.Load()
+		json.NewEncoder(w).Encode(b)
+	}))
+	defer srv.Close()
+	received := make(chan string, 1)
+	c, _ := pia5.NewCipher(a.Key, a.Gathering)
+	joined := make(chan struct{})
+	j := &pia5.Joiner{Conn: gc, Self: guest, Host: host, HostPID: a.Host, PID: a.Guest, Cipher: c, Joined: joined, OnGame: func(msg []byte) { received <- string(msg) }}
+	withdrawn := false
+	trial := SwitchHostTrial{Console: ConsoleJoin{Gathering: 77, Public: host.Addr()}, WiiUHost: 9, URL: srv.URL, Key: "test",
+		Publish: func(ctx context.Context, pid uint64, field string) error {
+			if pid != a.Host || field != a.AppField {
+				t.Error("wrong presence")
+			}
+			admitted.Store(true)
+			go j.Run(ctx)
+			go func() {
+				select {
+				case <-joined:
+					j.SendGame([]byte("guest"))
+				case <-ctx.Done():
+				}
+			}()
+			return nil
+		},
+		Withdraw: func(context.Context) error { withdrawn = true; return nil }}
+	res, err := trial.serve(ctx, hc, func(ctx context.Context, seat SwitchSeat) (ConsoleResult, error) {
+		if seat.Host != a.Host || seat.Guest != a.Guest || seat.WiiUHost != 9 || !seat.Superflat {
+			t.Error("incorrect seat")
+		}
+		select {
+		case b := <-seat.Incoming:
+			if string(b) != "guest" {
+				t.Error("guest payload")
+			}
+		case <-ctx.Done():
+			return ConsoleResult{}, ctx.Err()
+		}
+		seat.Send([]byte("host"))
+		select {
+		case b := <-received:
+			if b != "host" {
+				t.Error("host payload")
+			}
+		case <-ctx.Done():
+			return ConsoleResult{}, ctx.Err()
+		}
+		return ConsoleResult{Gathering: 77}, nil
+	})
+	if err != nil || res.Gathering != 77 || !withdrawn || !released.Load() {
+		t.Fatalf("withdrawn=%v released=%v err=%v", withdrawn, released.Load(), err)
+	}
+}

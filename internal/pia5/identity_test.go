@@ -54,3 +54,25 @@ func TestPassiveJoinPinsProbeSource(t *testing.T) {
 		t.Fatal("station identities changed")
 	}
 }
+
+func TestSwitchHostRequiresBothFullIDs(t *testing.T) {
+	const host, guest = 0x1234000000000001, 0x1234000000000002
+	h := NewSwitchHost(nil, netip.MustParseAddrPort("192.0.2.1:22970"), host, guest, func(netip.AddrPort, Header, [8]byte, []Message) {})
+	loc := Loc{Addr: netip.MustParseAddrPort("192.0.2.2:30000"), PID: guest}
+	for i := range 4 {
+		req := connRequest{DestPID: host, Public: loc, Private: loc}
+		switch i {
+		case 0:
+			req.Public.PID = 2
+		case 1:
+			req.Private.PID = 2
+		case 2:
+			req.DestPID = 1
+		}
+		p := &Peer{h: h, Addr: loc.Addr}
+		p.stationMsg(req.marshal())
+		if p.haveReq != (i == 3) {
+			t.Fatalf("station case %d", i)
+		}
+	}
+}

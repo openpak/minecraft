@@ -156,5 +156,12 @@ timed out before gameplay.
 For the opposite direction, the internal [Wii U host trial](docs/session-mapping.md#wii-u-host-with-a-simulated-switch-guest)
 uses a simulated Switch guest. A Quay superflat world delivered all
 400 columns during the trial. Normal survival terrain can contain
-unsupported block IDs and secondary layers. There is no Switch-facing
-listing for Wii U hosts yet.
+unsupported block IDs and secondary layers. The experimental
+`relay.SwitchHostTrial` reserves a private Switch gathering on
+`/internal/minecraft/host` and binds one UDP port in 22970–22979.
+The caller must validate both accounts, select a disposable superflat
+world and provide test-device presence publication and cleanup. The relay
+rechecks admission before joining the Wii U world and every 15 seconds.
+Run `go test ./internal/relay -run TestSwitchHostTrialUDP` to exercise
+both directions with a local Switch transport peer and a simulated game
+callback. Real Switch discovery and gameplay remain unverified.

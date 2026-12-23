@@ -32,14 +32,20 @@ type SwitchGuest struct {
 }
 
 type switchAdmission struct {
-	Host  uint64 `json:"host_pid"`
-	Guest uint64 `json:"guest_pid"`
-	Key   []byte `json:"session_key"`
+	Gathering uint32 `json:"gathering"`
+	AppField  string `json:"app_field"`
+	Joined    bool   `json:"joined"`
+	Host      uint64 `json:"host_pid"`
+	Guest     uint64 `json:"guest_pid"`
+	Key       []byte `json:"session_key"`
 }
 
 func (s SwitchGuest) request(ctx context.Context, method string, body []byte) (switchAdmission, error) {
+	return s.reservation(ctx, method, "peer", body)
+}
+func (s SwitchGuest) reservation(ctx context.Context, method, path string, body []byte) (switchAdmission, error) {
 	var a switchAdmission
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(s.URL, "/")+"/internal/minecraft/peer", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(s.URL, "/")+"/internal/minecraft/"+path, bytes.NewReader(body))
 	if err != nil {
 		return a, errors.New("invalid Switch listener URL")
 	}

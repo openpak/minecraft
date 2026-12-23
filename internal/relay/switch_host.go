@@ -1,0 +1,187 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"github.com/openpak/minecraft/internal/pia5"
+)
+
+// SwitchHostTrial is a single disposable superflat world and two previously
+// verified linked accounts. The caller owns test-device presence and removal.
+type SwitchHostTrial struct {
+	Console                             ConsoleJoin
+	WiiUHost                            uint32
+	URL, Key, HostAccount, GuestAccount string
+	Bind                                netip.Addr
+	Publish                             func(ctx context.Context, host uint64, field string) error
+	Withdraw                            func(ctx context.Context) error
+}
+
+func (s SwitchHostTrial) Run(ctx context.Context) (result ConsoleResult, err error) {
+	cj := s.Console
+	if cj.Gathering == 0 || cj.PID == 0 || s.WiiUHost == 0 || cj.PID == s.WiiUHost || !cj.Public.Is4() || cj.Public.IsUnspecified() || s.URL == "" || s.Key == "" || s.HostAccount == "" || s.GuestAccount == "" || s.HostAccount == s.GuestAccount || s.Publish == nil || s.Withdraw == nil || (s.Bind.IsValid() && !s.Bind.Is4()) {
+		return result, errors.New("invalid Switch host trial")
+	}
+	worlds, err := cj.Nex.Gatherings(ctx)
+	if err != nil {
+		return result, err
+	}
+	for _, g := range worlds {
+		if g.Gathering != cj.Gathering || !g.acceptsSeat(s.WiiUHost, true) {
+			continue
+		}
+		for port := 22970; port <= 22979; port++ {
+			conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: s.Bind.AsSlice(), Port: port})
+			if err != nil {
+				continue
+			}
+			defer conn.Close()
+			return s.serve(ctx, conn, cj.RunSwitch)
+		}
+		return result, errors.New("no available Switch bridge port")
+	}
+	return result, errors.New("Wii U trial world unavailable")
+}
+
+func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func(context.Context, SwitchSeat) (ConsoleResult, error)) (result ConsoleResult, err error) {
+	var id [20]byte
+	rand.Read(id[:])
+	cid := binary.BigEndian.Uint32(id[16:]) | 1
+	port := conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+	body, _ := json.Marshal(map[string]any{"gathering": s.Console.Gathering, "host_account": s.HostAccount, "guest_account": s.GuestAccount, "cid": cid, "port": port, "lease": hex.EncodeToString(id[:16])})
+	api := SwitchGuest{URL: s.URL, Key: s.Key}
+	defer func() {
+		_, releaseErr := api.reservation(context.WithoutCancel(ctx), http.MethodDelete, "host", body)
+		err = errors.Join(err, releaseErr)
+	}()
+	a, err := api.reservation(ctx, http.MethodPut, "host", body)
+	if err != nil {
+		return result, err
+	}
+	if a.Gathering == 0 || a.AppField == "" || a.Joined {
+		return result, errors.New("invalid Switch listing")
+	}
+	cipher, err := pia5.NewCipher(a.Key, a.Gathering)
+	if err != nil {
+		return result, err
+	}
+	host := pia5.NewSwitchHost(cipher, netip.AddrPortFrom(s.Console.Public, port), a.Host, a.Guest, func(to netip.AddrPort, hd pia5.Header, n [8]byte, m []pia5.Message) {
+		conn.WriteToUDPAddrPort(cipher.Seal(hd, n, m), to)
+	})
+	host.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	host.CID = cid
+	ctx, cancel := context.WithCancel(ctx)
+	incoming := make(chan []byte, 128)
+	ready := make(chan *pia5.Peer, 1)
+	var chosen *pia5.Peer // callbacks run on the sole UDP reader
+	host.NewPeer = func(p *pia5.Peer) {
+		p.OnGame = func(b []byte) {
+			if chosen == nil {
+				chosen = p
+				ready <- p
+			}
+			if chosen != p {
+				return
+			}
+			select {
+			case incoming <- b:
+			default:
+				cancel()
+			}
+		}
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		buf := make([]byte, 2048)
+		for {
+			n, from, err := conn.ReadFromUDPAddrPort(buf)
+			if err != nil {
+				cancel()
+				return
+			}
+			host.Handle(from, append([]byte(nil), buf[:n]...))
+		}
+	}()
+	defer func() { cancel(); conn.Close(); <-stopped }()
+	go func() {
+		t := time.NewTicker(50 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				host.Tick()
+			}
+		}
+	}()
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		err = errors.Join(err, s.Withdraw(cleanup))
+	}()
+	if err = s.Publish(ctx, a.Host, a.AppField); err != nil {
+		return result, err
+	}
+	renew := func() (bool, error) {
+		b, err := api.reservation(ctx, http.MethodPut, "host", body)
+		if err != nil {
+			return false, err
+		}
+		if a.Host != b.Host || a.Guest != b.Guest || a.Gathering != b.Gathering || !bytes.Equal(a.Key, b.Key) {
+			return false, errors.New("Switch listing changed")
+		}
+		return b.Joined, nil
+	}
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	var done chan struct{}
+	defer func() {
+		cancel()
+		if done != nil {
+			<-done
+		}
+	}()
+	var joinedResult ConsoleResult
+	var joinErr error
+	for {
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-done:
+			return joinedResult, joinErr
+		case peer := <-ready:
+			joined, err := renew()
+			if err != nil {
+				return result, err
+			}
+			if !joined {
+				return result, errors.New("Switch seat not admitted")
+			}
+			seat := SwitchSeat{Superflat: true, WiiUHost: s.WiiUHost, Host: a.Host, Guest: a.Guest, Settings: [6]byte{0, 192, 0, 0, 0, 6}, Incoming: incoming, Send: peer.Send}
+			done = make(chan struct{})
+			go func() { defer close(done); joinedResult, joinErr = join(ctx, seat) }()
+		case <-tick.C:
+			joined, err := renew()
+			if err != nil {
+				return result, err
+			}
+			if done != nil && !joined {
+				return result, errors.New("Switch guest left")
+			}
+		}
+	}
+}
