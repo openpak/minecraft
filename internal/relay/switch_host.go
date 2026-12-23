@@ -42,6 +42,11 @@ func (s SwitchHostTrial) Run(ctx context.Context) (result ConsoleResult, err err
 		if g.Gathering != cj.Gathering || !g.acceptsSeat(s.WiiUHost, true) {
 			continue
 		}
+		// Only the saved Peaceful superflat fixture matches this preview.
+		data, err := hex.DecodeString(g.Buffer)
+		if err != nil || len(data) != 212 || data[194] != 0x3e || data[195] != 0x88 {
+			continue
+		}
 		for port := 22970; port <= 22979; port++ {
 			conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: s.Bind.AsSlice(), Port: port})
 			if err != nil {
@@ -157,6 +162,7 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 	}()
 	var joinedResult ConsoleResult
 	var joinErr error
+	admitted := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -179,9 +185,10 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 			if err != nil {
 				return result, err
 			}
-			if done != nil && !joined {
+			if (admitted || done != nil) && !joined {
 				return result, errors.New("Switch guest left")
 			}
+			admitted = joined
 		}
 	}
 }

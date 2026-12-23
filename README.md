@@ -159,9 +159,12 @@ uses a simulated Switch guest. A Quay superflat world delivered all
 unsupported block IDs and secondary layers. The experimental
 `relay.SwitchHostTrial` reserves a private Switch gathering on
 `/internal/minecraft/host` and binds one UDP port in 22970–22979.
-The caller must validate both accounts, select a disposable superflat
+The caller must validate both accounts, select a saved disposable Peaceful superflat
 world and provide test-device presence publication and cleanup. The relay
 rechecks admission before joining the Wii U world and every 15 seconds.
 Run `go test ./internal/relay -run TestSwitchHostTrialUDP` to exercise
 both directions with a local Switch transport peer and a simulated game
-callback. Real Switch discovery and gameplay remain unverified.
+callback. Harbor displayed the private Quay listing after reopening
+Play Game, then returned 2618-0521 before entering the world. The
+trial drops the reservation when a previously admitted guest leaves,
+including a disconnect during connection setup.
