@@ -179,7 +179,9 @@ Stop it with SIGINT or SIGTERM. A Harbor
 guest joined a Quay host, mined and placed blocks, and rejoined after a
 save and reload. After a fatal fall the guest respawned at full health
 and resumed mining and placing blocks in the same session. Only the
-tested Peaceful superflat fixture is eligible.
+tested Peaceful superflat fixture is eligible. Use v0.4.21 or later for
+Switch guest inventory clicks, including Quick Move. Earlier versions
+can disconnect the guest when moving a stack.
 Normal survival terrain can contain unsupported block IDs and secondary
 layers. The experimental
 `relay.SwitchHostTrial` reserves a private Switch gathering on

@@ -507,3 +507,18 @@ mined and replaced dirt after an initial network error. The same process
 then discovered Harbor's normal survival save. Quay joined and mined
 stone without restarting either game. Allow time for the Join tab to
 refresh. It took about a minute in this test.
+
+### Paired inventory
+
+A Switch guest in a Wii U world sends container clicks (0x66) after
+entering the game. Quick Move sent 11 bytes. A manual slot move used
+16 and 11 bytes. The Wii U host acknowledged the clicks with 0x6a
+(five bytes). Closing the inventory sent 0xe0 and the host returned
+0x68 with the updated inventory. Forward the complete parsed packets.
+The guest confirmation (0xdf) is covered by stream tests. Retain the
+pre-spawn guard even when an inventory click is split across messages.
+
+The paired test moved dirt to the inventory, reopened it, moved the
+stack between slots, returned it to the hotbar and placed it. In the
+opposite direction the Wii U guest moved gravel to another slot and
+placed it after ten minutes in a normal Switch survival world.

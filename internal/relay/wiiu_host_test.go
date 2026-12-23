@@ -236,3 +236,35 @@ func TestSwitchGuestSound(t *testing.T) {
 		t.Fatal("lost sound or following movement")
 	}
 }
+
+func TestSwitchGuestInventory(t *testing.T) {
+	// Empty carried stack, then a dirt stack. The close follows the ack.
+	click := []byte{0x66, 0, 0, 36, 0, 0, 1, 0, 1, 0xff, 0xff}
+	place := []byte{0x66, 0, 0, 37, 0, 0, 2, 0, 1, 0, 3, 1, 0, 0, 0xff, 0xff}
+	ack := []byte{0x6a, 0, 0, 1, 1}
+	confirm := []byte{0xdf, 0, 0, 1, 1}
+	closePacket := []byte{0xe0, 0}
+	var s wiiUHostSession
+	var host, guest []byte
+	s.client.Send = func(b []byte) { host = append(host, b[2:]...) }
+	s.seat.Send = func(b []byte) { guest = append(guest, b[2:]...) }
+	if s.stream(0, click) == nil || len(host) != 0 {
+		t.Fatal("click before entry")
+	}
+	s.stats.Login, s.stats.InWorld = true, true
+	send := func(ch int, packets ...[]byte) {
+		for _, p := range packets {
+			for _, v := range p {
+				if err := s.stream(ch, []byte{v}); err != nil {
+					t.Fatalf("%02x: %v", p[0], err)
+				}
+			}
+		}
+	}
+	send(0, click)
+	send(1, ack)
+	send(0, place, confirm, closePacket)
+	if !bytes.Equal(host, bytes.Join([][]byte{click, place, confirm, closePacket}, nil)) || !bytes.Equal(guest, ack) {
+		t.Fatal("inventory actions changed")
+	}
+}
