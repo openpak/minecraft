@@ -14,6 +14,10 @@ import (
 )
 
 func TestSwitchHostTrialUDP(t *testing.T) {
+	t.Run("guest initiates", func(t *testing.T) { checkSwitchHostUDP(t, false) })
+	t.Run("host initiates", func(t *testing.T) { checkSwitchHostUDP(t, true) })
+}
+func checkSwitchHostUDP(t *testing.T, passive bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	bind := func() *net.UDPConn {
@@ -46,7 +50,7 @@ func TestSwitchHostTrialUDP(t *testing.T) {
 		}
 		b := a
 		b.Joined = admitted.Load()
-		if b.Joined {
+		if b.Joined && passive {
 			b.Probe = guest.String()
 		}
 		json.NewEncoder(w).Encode(b)
@@ -55,14 +59,16 @@ func TestSwitchHostTrialUDP(t *testing.T) {
 	received := make(chan string, 1)
 	c, _ := pia5.NewCipher(a.Key, a.Gathering)
 	joined := make(chan struct{})
-	j := &pia5.Joiner{Conn: gc, Self: guest, Passive: true, HostPID: a.Host, PID: a.Guest, Cipher: c, Joined: joined, OnGame: func(msg []byte) { received <- string(msg) }}
+	j := &pia5.Joiner{Conn: gc, Self: guest, Host: host, Passive: passive, HostPID: a.Host, PID: a.Guest, Cipher: c, Joined: joined, OnGame: func(msg []byte) { received <- string(msg) }}
 	withdrawn := false
 	trial := SwitchHostTrial{Console: ConsoleJoin{Gathering: 77, Public: host.Addr()}, WiiUHost: 9, URL: srv.URL, Key: "test",
-		Publish: func(ctx context.Context, pid uint64, field string) error {
-			if pid != a.Host || field != a.AppField {
+		Publish: func(ctx context.Context, listing SwitchListing) error {
+			if listing.Host != "0000200000000021" || listing.Guest != "000040000000002c" || listing.Gathering != 123 || listing.Field != a.AppField {
 				t.Error("wrong presence")
 			}
-			admitted.Store(true)
+			if admitted.Swap(true) {
+				return nil
+			}
 			go j.Run(ctx)
 			go func() {
 				select {
@@ -73,7 +79,10 @@ func TestSwitchHostTrialUDP(t *testing.T) {
 			}()
 			return nil
 		},
-		Withdraw: func(context.Context) error { withdrawn = true; return nil }}
+		Withdraw: func(_ context.Context, l SwitchListing) error {
+			withdrawn = l.Gathering == 123 && l.Field == ""
+			return nil
+		}}
 	res, err := trial.serve(ctx, hc, func(ctx context.Context, seat SwitchSeat) (ConsoleResult, error) {
 		if seat.Host != a.Host || seat.Guest != a.Guest || seat.WiiUHost != 9 || !seat.Superflat {
 			t.Error("incorrect seat")

@@ -273,7 +273,7 @@ retains the four flag bits and rejects a nonempty secondary state or a
 primary ID above 255. With `MC_CAPTURE_DIR` set, run
 `go test -v ./internal/lce/walk -run TestWiiUBlockChangesCapture` to
 check channel 1 changes against a byte-for-byte round trip. This checks
-encoding only. A native Switch guest still needs Switch discovery and a host station.
+encoding only. See the paired client trial below for live discovery.
 
 ### Switch multi-block changes
 
@@ -351,6 +351,28 @@ The guest may leave player data. Verify that the roster returns to one.
 On 2026-12-23 the reopened superflat world delivered 400 decodable
 columns and 1,438 channel 1 packets in 30 seconds. The simulated guest
 received five air changes during host mining. Normal terrain stopped at
-an extended block ID after 189 columns. A separate Switch client still
-needs an authenticated listing and host transport. The test publishes
-no listing and makes no claim about native Switch rendering.
+an extended block ID after 189 columns. This simulation publishes no listing and makes no claim about Switch rendering.
+
+### Paired Switch client trial
+
+Use the saved Peaceful superflat fixture (3e 88) and the Wii U settings
+above. Run only on a trusted bridge with the private Switch matchmaking
+and account listeners on loopback TCP 22312 and 20070. Resolve the host
+and guest Wii U PIDs from their respective linked core accounts before
+setting MC_HOST_ACCOUNT and MC_GUEST_ACCOUNT to those account IDs. Supply
+MC_SWITCH_BRIDGE_KEY and NX_INTERNAL_KEY from the secret store. Set
+MC_SWITCH_CLIENT_TRIAL=1 and run
+`go test -count=1 -v ./internal/relay -run '^TestWiiUHostLiveSwitchClient$'`.
+
+The relay uses the Switch identities and gathering returned by the
+reservation for the guest-only listing. It renews both every ten seconds.
+The game session starts after the paired guest's first game message and
+a fresh admission check. The trial runs for up to five minutes. Confirm
+both the guest's rendered world and the Wii U roster before reporting
+gameplay. The transport tests use both active and passive guests.
+A Switch station response may be 840 bytes long, with the acknowledgement
+ID in the last four bytes.
+
+On 2026-12-23 Harbor 1.0.17 displayed the private Quay world, fetched the
+host details and joined matchmaking. Error 2618-0521 occurred before world
+entry. The preview showed Peaceful but still described the level as Normal.

@@ -76,3 +76,16 @@ func TestSwitchHostRequiresBothFullIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchResponseAckAtEnd(t *testing.T) {
+	var got []byte
+	h := NewSwitchHost(nil, netip.MustParseAddrPort("192.0.2.1:22970"), 1, 2, func(_ netip.AddrPort, _ Header, _ [8]byte, m []Message) { got = m[0].Payload })
+	p := &Peer{h: h, haveReq: true, respSent: true}
+	response := make([]byte, 840)
+	response[0] = 2
+	binary.BigEndian.PutUint32(response[836:], 1234)
+	p.stationMsg(response)
+	if len(got) != 8 || got[0] != 5 || binary.BigEndian.Uint32(got[4:]) != 1234 {
+		t.Fatal("wrong Switch station acknowledgement")
+	}
+}

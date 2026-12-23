@@ -430,7 +430,9 @@ func (p *Peer) stationMsg(pl []byte) {
 		if !p.haveReq || len(pl) < 255 {
 			return
 		}
-		p.emit(p.station(stationAck(binary.BigEndian.Uint32(pl[251:]))))
+		// Switch Edition station responses can carry additional fields.
+		// Both editions end the response with the acknowledgement ID.
+		p.emit(p.station(stationAck(binary.BigEndian.Uint32(pl[len(pl)-4:]))))
 		if !p.respSent {
 			h.Log.Info("pia: connection response", "peer", p.Addr.String())
 			p.respSent = true

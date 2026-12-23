@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -18,15 +19,24 @@ import (
 	"github.com/openpak/minecraft/internal/pia5"
 )
 
+// SwitchListing contains only the data the friend service needs. Never
+// forward the matchmaking session key or the guest endpoint.
+type SwitchListing struct {
+	Host      string `json:"host"`
+	Guest     string `json:"guest"`
+	Gathering uint32 `json:"gathering"`
+	Field     string `json:"app_field,omitempty"`
+}
+
 // SwitchHostTrial is a single disposable superflat world and two previously
-// verified linked accounts. The caller owns test-device presence and removal.
+// verified linked accounts. The caller owns paired presence and removal.
 type SwitchHostTrial struct {
 	Console                             ConsoleJoin
 	WiiUHost                            uint32
 	URL, Key, HostAccount, GuestAccount string
 	Bind                                netip.Addr
-	Publish                             func(ctx context.Context, host uint64, field string) error
-	Withdraw                            func(ctx context.Context) error
+	Publish                             func(context.Context, SwitchListing) error
+	Withdraw                            func(context.Context, SwitchListing) error
 }
 
 func (s SwitchHostTrial) Run(ctx context.Context) (result ConsoleResult, err error) {
@@ -133,12 +143,14 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 			}
 		}
 	}()
+	listing := SwitchListing{Host: fmt.Sprintf("%016x", a.Host), Guest: fmt.Sprintf("%016x", a.Guest), Gathering: a.Gathering, Field: a.AppField}
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
-		err = errors.Join(err, s.Withdraw(cleanup))
+		listing.Field = ""
+		err = errors.Join(err, s.Withdraw(cleanup, listing))
 	}()
-	if err = s.Publish(ctx, a.Host, a.AppField); err != nil {
+	if err = s.Publish(ctx, listing); err != nil {
 		return result, err
 	}
 	var probed netip.AddrPort
@@ -199,6 +211,9 @@ func (s SwitchHostTrial) serve(ctx context.Context, conn *net.UDPConn, join func
 			}
 			if (admitted || done != nil) && !joined {
 				return result, errors.New("Switch guest left")
+			}
+			if err := s.Publish(ctx, listing); err != nil {
+				return result, err
 			}
 			admitted = joined
 		}
