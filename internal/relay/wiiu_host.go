@@ -175,6 +175,10 @@ func (s *wiiUHostSession) toHost(p walk.Packet) ([]byte, error) {
 	}
 }
 
+// ErrIncompatibleTerrain marks a host world the Switch guest cannot use.
+// Keep the original error for troubleshooting and capture replay.
+var ErrIncompatibleTerrain = errors.New("incompatible Wii U terrain")
+
 func (s *wiiUHostSession) toGuest(p walk.Packet) ([]byte, error) {
 	switch p.ID {
 	case 2:
@@ -194,8 +198,20 @@ func (s *wiiUHostSession) toGuest(p walk.Packet) ([]byte, error) {
 			return nil, walk.ErrBad
 		}
 	}
+	// A column may carry six-byte updates after its compressed body.
+	// Their state layout has not been verified across these editions.
+	if p.ID == 0x33 && len(p.Raw) >= 21 {
+		end := 19 + int(binary.BigEndian.Uint32(p.Raw[15:])&0x3fffffff)
+		if end+2 <= len(p.Raw) && binary.BigEndian.Uint16(p.Raw[end:]) != 0 {
+			return nil, fmt.Errorf("%w: trailing column updates", ErrIncompatibleTerrain)
+		}
+	}
 	out, err := s.world.Convert(p)
 	if err != nil {
+		switch p.ID {
+		case 1, 0x33, 0x34, 0x35:
+			return nil, fmt.Errorf("%w: %w", ErrIncompatibleTerrain, err)
+		}
 		return nil, err
 	}
 	s.stats.Packets++

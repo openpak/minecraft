@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/openpak/minecraft/internal/lce"
 	"github.com/openpak/minecraft/internal/lce/walk"
+	"github.com/openpak/minecraft/internal/lcechunk"
 )
 
 func TestSwitchSeatEligibility(t *testing.T) {
@@ -302,4 +304,84 @@ func TestSwitchRosterNames(t *testing.T) {
 	if ff[222] != 16 || ff[445] != 1 || binary.LittleEndian.Uint64(ff[257:]) != s.seat.Guest {
 		t.Fatal("identity or flags changed")
 	}
+}
+
+func TestWiiURejectUnsupportedTerrainBeforeSend(t *testing.T) {
+	for name, raw := range map[string][]byte{
+		"extended":  {0x35, 0, 0, 0, 0, 0x10, 0x12, 0, 0},
+		"secondary": {0x35, 0, 0, 0, 0, 4, 0x20, 0, 0x94},
+		"batch":     {0x34, 0, 0x10, 0, 0, 0xc0, 64, 1, 2},
+		"trailing":  append(make([]byte, 19), 0, 1, 1, 2, 3, 4, 5, 6),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "trailing" {
+				raw[0] = 0x33
+			}
+			var s wiiUHostSession
+			s.stats.Login = true
+			s.seat.Send = func([]byte) { t.Fatal("incompatible block reached Switch") }
+			if err := s.stream(2, raw); !errors.Is(err, ErrIncompatibleTerrain) {
+				t.Fatalf("expected incompatible terrain, got %v", err)
+			}
+		})
+	}
+}
+
+func TestWiiUTerrainAdmissionReplay(t *testing.T) {
+	dir := os.Getenv("MC_CAPTURE_DIR")
+	if dir == "" {
+		t.Skip("set MC_CAPTURE_DIR for Wii U host replay")
+	}
+	stream, err := os.ReadFile(filepath.Join(dir, "game_h2j_ch0002.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, _, err := walk.Walk(stream, walk.WiiU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s wiiUHostSession
+	s.stats.Login = true
+	accepted, rejected := 0, 0
+	for _, p := range packets {
+		if p.ID != 0x33 {
+			continue
+		}
+		b := p.Raw
+		if b[1] != 1 || b[12] != 15 || b[13] != 255 || b[14] != 15 {
+			continue
+		}
+		end := 19 + int(binary.BigEndian.Uint32(b[15:])&0x3fffffff)
+		layers, err := lcechunk.UnpackLayers(b[19:end])
+		if err != nil {
+			t.Fatal(err)
+		}
+		exact := end+2 == len(b)
+		for i, v := range layers.Primary.Block {
+			if v > 4095 || layers.Secondary[i] != 0 {
+				exact = false
+				break
+			}
+		}
+		out, err := s.toGuest(p)
+		if !exact {
+			if !errors.Is(err, ErrIncompatibleTerrain) || out != nil {
+				t.Fatalf("incompatible column returned %v", err)
+			}
+			rejected++
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := lcechunk.SwitchColumn(out)
+		if err != nil || *got != layers.Primary {
+			t.Fatal("compatible column changed", err)
+		}
+		accepted++
+	}
+	if accepted+rejected == 0 {
+		t.Fatal("no columns")
+	}
+	t.Logf("%d exact columns accepted, %d incompatible columns refused", accepted, rejected)
 }

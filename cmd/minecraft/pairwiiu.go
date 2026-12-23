@@ -39,6 +39,7 @@ func pairWiiU(args []string) error {
 		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 	}
+	runTrial := compatibleTrials(runWiiUTrial)
 	run := func(ctx context.Context) error {
 		trial := base
 		hp, gp, err := pairPIDs(ctx, base.HostAccount, base.GuestAccount)
@@ -56,7 +57,7 @@ func pairWiiU(args []string) error {
 				return nil
 			}
 		}
-		return runWiiUTrial(ctx, trial)
+		return runTrial(ctx, trial)
 	}
 	if !*watch {
 		return run(ctx)
@@ -64,12 +65,35 @@ func pairWiiU(args []string) error {
 	return watchWiiU(ctx, run, 5*time.Second)
 }
 
+type trialRunner func(context.Context, relay.SwitchHostTrial) error
+
+// Both watchers run trials serially. Never advertise a known incompatible
+// gathering again in this process, even across a temporary directory outage.
+func compatibleTrials(run trialRunner) trialRunner {
+	rejected := make(map[uint32]bool)
+	return func(ctx context.Context, trial relay.SwitchHostTrial) error {
+		id := trial.Console.Gathering
+		if rejected[id] {
+			return nil
+		}
+		err := run(ctx, trial)
+		if errors.Is(err, relay.ErrIncompatibleTerrain) {
+			rejected[id] = true
+		}
+		return err
+	}
+}
+
 // Each pass completes withdrawal and seat release before selecting a world
 // again. Resolve both identities afresh, including after a host reload.
 func watchWiiU(ctx context.Context, run func(context.Context) error, interval time.Duration) error {
 	for ctx.Err() == nil {
 		if err := run(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("paired session ended, retrying")
+			if errors.Is(err, relay.ErrIncompatibleTerrain) {
+				slog.Warn("incompatible Wii U terrain, skipping this gathering until a new world opens")
+			} else {
+				slog.Warn("paired session ended, retrying")
+			}
 		}
 		select {
 		case <-ctx.Done():

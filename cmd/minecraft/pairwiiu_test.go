@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/openpak/minecraft/internal/relay"
 )
 
 func TestPairWiiURejectsInvalidConfiguration(t *testing.T) {
@@ -50,5 +52,30 @@ func TestWatchWiiURetryAndStop(t *testing.T) {
 	}
 	if err := pairWiiU([]string{"-watch", "-gathering", "5"}); err == nil || !strings.Contains(err.Error(), "either") {
 		t.Fatal("ambiguous selection", err)
+	}
+}
+
+func TestPairSkipIncompatibleGathering(t *testing.T) {
+	calls := 0
+	run := compatibleTrials(func(ctx context.Context, trial relay.SwitchHostTrial) error {
+		calls++
+		switch calls {
+		case 1:
+			return errors.New("network")
+		case 2:
+			return errors.Join(relay.ErrIncompatibleTerrain, errors.New("cleanup"))
+		}
+		return nil
+	})
+	var trial relay.SwitchHostTrial
+	for _, step := range []struct {
+		id    uint32
+		calls int
+		fail  bool
+	}{{9, 1, true}, {9, 2, true}, {9, 2, false}, {10, 3, false}, {9, 3, false}, {10, 4, false}} {
+		trial.Console.Gathering = step.id
+		if err := run(t.Context(), trial); calls != step.calls || (err != nil) != step.fail {
+			t.Fatalf("world %d calls %d, err=%v", step.id, calls, err)
+		}
 	}
 }

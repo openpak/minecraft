@@ -22,7 +22,7 @@ import (
 type autoPair struct {
 	trial relay.SwitchHostTrial
 	watch switchWatch
-	run   func(context.Context, relay.SwitchHostTrial) error
+	run   trialRunner
 }
 
 func (a *autoPair) selectWorld(ctx context.Context, nx []directory.SwitchWorld, wu []relay.Gathering) error {
@@ -73,7 +73,7 @@ func pairAuto(args []string) (err error) {
 		worlds, e := directory.SwitchWorlds(ctx, trial.URL, key)
 		return e == nil && !hosting(worlds, trial.GuestAccount)
 	}
-	a := autoPair{trial: trial, run: runWiiUTrial}
+	a := autoPair{trial: trial, run: compatibleTrials(runWiiUTrial)}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()

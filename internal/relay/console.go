@@ -167,6 +167,11 @@ func (cj ConsoleJoin) run(ctx context.Context, seat *SwitchSeat) (ConsoleResult,
 	if g == nil {
 		return res, fmt.Errorf("no console-hosted gathering with an online host (nex lists %d)", len(gs))
 	}
+	// Recheck the full paired selection after guest admission. A host may
+	// reload, open another world or change settings while the listing is up.
+	if seat != nil && seat.Superflat && PairedWiiUWorld(gs, seat.WiiUHost) != cj.Gathering {
+		return res, fmt.Errorf("paired Wii U world changed")
+	}
 	if seat != nil && !g.acceptsSeat(seat.WiiUHost, seat.Superflat) {
 		return res, fmt.Errorf("Wii U host or occupancy changed")
 	}

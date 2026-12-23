@@ -188,7 +188,14 @@ tested Peaceful superflat fixture is eligible. Use v0.4.21 or later for
 Switch guest inventory clicks, including Quick Move. Earlier versions
 can disconnect the guest when moving a stack.
 Normal survival terrain can contain unsupported block IDs and secondary
-layers. The experimental
+layers. Use compatible blocks only. The bridge checks incoming terrain
+during play and disconnects on unsupported terrain without substituting
+blocks. As of v0.4.24, both Wii U host watchers skip a rejected gathering
+until the process exits. Open a compatible world to continue. Pairing
+controls bridge access only. Native friends can still join the host
+directly, so isolate test accounts before private trials.
+
+The experimental
 `relay.SwitchHostTrial` reserves a private Switch gathering on
 `/internal/minecraft/host` and binds one UDP port in 22970–22979.
 The caller must validate both accounts, select a saved disposable Peaceful superflat

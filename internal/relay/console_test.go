@@ -177,3 +177,21 @@ func testConsoleJoin(t *testing.T, reverse bool) {
 		t.Fatalf("station %s", station)
 	}
 }
+
+func TestSwitchRecheckPairedWorld(t *testing.T) {
+	b := make([]byte, 212)
+	b[0], b[1], b[194], b[195] = 8, 0x81, 0x3c, 0x88
+	g := Gathering{Gathering: 9, HostPID: 91, OwnerPID: 91, Participants: []uint64{91}, Max: 8, Open: true, Buffer: hex.EncodeToString(b)}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Error("joined changed world")
+		}
+		json.NewEncoder(w).Encode([]Gathering{g})
+	}))
+	defer srv.Close()
+	cj := ConsoleJoin{Gathering: 9, PID: 92, Nex: Nex{URL: srv.URL, Key: "test"}}
+	_, err := cj.RunSwitch(t.Context(), SwitchSeat{Superflat: true, WiiUHost: 91, Host: 1, Guest: 2, Incoming: make(chan []byte), Send: func([]byte) {}})
+	if err == nil || !strings.Contains(err.Error(), "paired Wii U world changed") {
+		t.Fatalf("unexpected result %v", err)
+	}
+}

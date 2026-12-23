@@ -551,6 +551,24 @@ then discovered Harbor's normal survival save. Quay joined and mined
 stone without restarting either game. Allow time for the Join tab to
 refresh. It took about a minute in this test.
 
+### Exact terrain policy for Wii U hosts
+
+From v0.4.24 the paired Switch guest path rechecks the full Wii U
+selection just before attachment, including the saved 3e 88 flags,
+ownership, occupancy and absence of another room for the same host.
+Login must match sea level 4. Selection cannot preflight unloaded chunks.
+Fail the session on conversion errors in login or terrain packets 33,
+34 or 35. This includes extended IDs, active secondary states and
+unverified six-byte updates following a compressed column. Never send
+the failed conversion or replace unsupported blocks.
+
+Both `pairauto` and `pairwiiu -watch` remember rejected gathering IDs in
+memory until exit. A network failure alone still allows retries. Correct
+the incompatibility before reopening a save. The host can receive a new
+ID even for an unchanged save. A 400-column Wii U replay passed 241
+columns unchanged after decoding and rejected 159. This measures the
+individual column filter. A live session ends at the first rejection.
+
 ### Paired inventory
 
 A Switch guest in a Wii U world sends container clicks (0x66) after
