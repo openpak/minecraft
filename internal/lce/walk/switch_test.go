@@ -585,3 +585,41 @@ func TestWiiULayeredCapture(t *testing.T) {
 	}
 	t.Logf("%d columns round-tripped, %d layered, %d secondary states, %d with extended IDs including layered columns", columns, layered, secondary, extended)
 }
+
+// Both native horse spawns leave a gap before the final byte, string,
+// integer and item. On Wii U only, an extra integer precedes that gap.
+func TestSwitchHorseMetadata(t *testing.T) {
+	var host SwitchHost
+	var reverse WiiUHostToSwitch
+	spawn := func(coords int, fields []byte) []byte {
+		b := append([]byte{0x18, 0, 45, 0, 0, 100}, make([]byte, coords+10)...)
+		b = append(b, fields...)
+		return append(b, 255, 255, 255)
+	}
+	sw := spawn(12, []byte{16, 6, 1, 17, 6, 0, 18, 1, 1, 20, 0, 7, 21, 3, 0, 1, 'A', 22, 1, 2, 23, 4, 255, 255})
+	wu := spawn(6, []byte{17, 6, 1, 18, 6, 0, 19, 1, 1, 22, 0, 7, 23, 3, 0, 1, 'A', 24, 1, 2, 25, 4, 255, 255})
+	native := spawn(6, []byte{17, 6, 1, 18, 6, 0, 19, 1, 1, 20, 1, 0, 22, 0, 7, 23, 3, 0, 1, 'A', 24, 1, 2, 25, 4, 255, 255})
+	check := func(raw []byte, d Dialect, want []byte) {
+		t.Helper()
+		p, err := Next(raw, d)
+		if err != nil || len(p.Raw) != len(raw) {
+			t.Fatalf("parse %v: %v", d, err)
+		}
+		var out []byte
+		if d == Switch {
+			out, err = host.Convert(p)
+		} else {
+			out, err = reverse.Convert(p)
+		}
+		if err != nil || !bytes.Equal(out, want) {
+			t.Fatalf("from %v: %x want %x (%v)", d, out, want, err)
+		}
+	}
+	check(sw, Switch, wu)
+	check(native, WiiU, sw)
+	update := []byte{0x28, 45, 0, 0, 0, 0, 21, 3, 0, 1, 'B', 255}
+	other := bytes.Clone(update)
+	other[6] = 23
+	check(update, Switch, other)
+	check(other, WiiU, update)
+}

@@ -156,6 +156,12 @@ Switch world. Both clients saw the guest mine and the host replace the
 same block on both visits. Two earlier attempts in another session
 timed out before gameplay.
 
+With v0.4.17 the Quay guest joined a friends-only Harbor survival world.
+It drowned, respawned at full health, mined stone, collected dirt and
+placed a block without reconnecting. The session carried 420 columns
+and lasted over five minutes. Use v0.4.18 or later for horse spawns and
+updates in either direction.
+
 For the opposite direction, run [the paired Switch client trial](docs/session-mapping.md#paired-switch-client-trial)
 with `minecraft pairwiiu -gathering ID` on a trusted bridge. Use
 `minecraft pairwiiu -watch` for repeated joins without a fixed deadline.

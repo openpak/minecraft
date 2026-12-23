@@ -216,7 +216,7 @@ func (animals *entityLayouts) position(r *rd, packet byte) bool {
 		return false
 	}
 	switch r.varint() {
-	case 90, 91, 92, 93, 95:
+	case 90, 91, 92, 93, 95, 100:
 		if *animals == nil {
 			*animals = make(entityLayouts)
 		}

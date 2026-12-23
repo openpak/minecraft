@@ -192,8 +192,8 @@ teleports byte for byte. The converter also tracks animal IDs across
 spawn, removal and reuse. It removes the Wii U-only boolean at index 6
 and the additional integer at index 20 for known land animals. A second
 conversion produced identical Switch bytes for 158 mob spawns and 618
-metadata updates. This checks packet conversion only. Switch
-guests cannot yet connect to a Wii U host.
+metadata updates. This checks packet conversion only. See the
+paired Switch client trial below for live results.
 
 A full-width 33 column carried variable height, zlib, then run-length
 encoding. At height 84 the expanded data had 54,016 bytes, comprising
@@ -249,10 +249,16 @@ host or handle a live Switch guest.
 In Switch Edition 1.0.17, entity field 6 is a string. Wii U v688 has
 a boolean at 6 and the string at 7. The Switch relay shifts indices
 from 6 onward by one in AddPlayer (14), AddMob (18) and SetEntityData
-(28). Mob types 90, 91, 92, 93 and 95 also have an extra Wii U integer
+(28). Mob types 90, 91, 92, 93, 95 and 100 also have an extra Wii U integer
 at 20. Their Switch indices from 19 onward move by two in total.
 The relay remembers those types for subsequent updates and forgets
 them on removal or ID reuse. Missing fields retain the client's defaults.
+
+For horses (100), native Switch fields 20–23 and Wii U fields 22–25
+carry a byte, string, integer and item. Switch field 19 and Wii U field
+21 are absent. Keep these gaps when translating sparse updates. Moving
+the string to Wii U field 22 instead of 23 assigns a string to a byte
+field and can crash the receiving game.
 
 Use one SwitchHost per world. Field values use the serializer selected
 by the type byte. A value can contain FF, so the metadata terminator is
